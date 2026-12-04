@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Create account — BinClean{% endblock %}
+{% block bodyclass %}auth-body{% endblock %}
+{% block mainclass %}auth-main{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <section class="auth-card">
+    <div class="auth-head">
+      <span class="brand-mark lg"><svg class="icon"><use href="#i-leaf"/></svg></span>
+      <h1>Create your account</h1>
+      <p class="muted">One account — report bins and keep track of your reports.</p>
+    </div>
+
+    {% if error %}
+    <div class="alert alert-error" role="alert">
+      <svg class="icon"><use href="#i-alert"/></svg> {{ error }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/register" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field">
+        <span class="label">Username</span>
+        <input class="input" name="username" autocomplete="username" required autofocus
+               placeholder="3–24 characters" maxlength="24" pattern="[A-Za-z0-9_.\-]{3,24}"
+               title="Letters, numbers, dot, dash and underscore only"
+               value="{{ username_value or '' }}">
+        <span class="hint">Used to sign in and shown next to your reports.</span>
+      </label>
+      <label class="field">
+        <span class="label">Password</span>
+        <span class="input-wrap">
+          <input class="input" type="password" name="password" id="pw"
+                 autocomplete="new-password" required minlength="6" placeholder="At least 6 characters">
+          <button class="pw-toggle" type="button" data-pw-toggle="pw" aria-pressed="false">Show</button>
+        </span>
+      </label>
+      <label class="field">
+        <span class="label">Confirm password</span>
+        <span class="input-wrap">
+          <input class="input" type="password" name="confirm" id="pw2"
+                 autocomplete="new-password" required minlength="6" placeholder="Repeat your password">
+          <button class="pw-toggle" type="button" data-pw-toggle="pw2" aria-pressed="false">Show</button>
+        </span>
+      </label>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">
+        Create account <svg class="icon"><use href="#i-arrow"/></svg>
+      </button>
+    </form>
+
+    <p class="auth-alt">Already have an account? <a href="/login">Sign in</a></p>
+  </section>
+
+  <aside class="auth-aside" aria-hidden="true">
+    <div class="auth-aside-inner">
+      <span class="eyebrow eyebrow-light"><svg class="icon"><use href="#i-leaf"/></svg> BinClean</span>
+      <h2>Cleaner bins start<br>with one photo.</h2>
+      <ul class="auth-points">
+        <li><svg class="icon"><use href="#i-clock"/></svg> Under a minute to report</li>
+        <li><svg class="icon"><use href="#i-map"/></svg> Live shared map</li>
+        <li><svg class="icon"><use href="#i-shield"/></svg> Accountable by design</li>
+      </ul>
+      <p class="auth-credit">Sir M. Visvesvaraya Institute of Technology<br>Dept. of Information Science &amp; Engineering</p>
+    </div>
+  </aside>
+</div>
+{% endblock %}

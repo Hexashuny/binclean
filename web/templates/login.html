@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Sign in — BinClean{% endblock %}
+{% block bodyclass %}auth-body{% endblock %}
+{% block mainclass %}auth-main{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <section class="auth-card">
+    <div class="auth-head">
+      <span class="brand-mark lg"><svg class="icon"><use href="#i-leaf"/></svg></span>
+      <h1>Welcome back</h1>
+      <p class="muted">Sign in to report bins and follow the live map.</p>
+    </div>
+
+    {% if error %}
+    <div class="alert alert-error" role="alert">
+      <svg class="icon"><use href="#i-alert"/></svg> {{ error }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/login" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label class="field">
+        <span class="label">Username</span>
+        <input class="input" name="username" autocomplete="username" required autofocus
+               placeholder="e.g. priya" maxlength="24" value="{{ username_value or '' }}">
+      </label>
+      <label class="field">
+        <span class="label">Password</span>
+        <span class="input-wrap">
+          <input class="input" type="password" name="password" id="pw"
+                 autocomplete="current-password" required placeholder="Your password">
+          <button class="pw-toggle" type="button" data-pw-toggle="pw" aria-pressed="false">Show</button>
+        </span>
+      </label>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">
+        Sign in <svg class="icon"><use href="#i-arrow"/></svg>
+      </button>
+    </form>
+
+    <p class="auth-alt">New here? <a href="/register">Create an account</a></p>
+  </section>
+
+  <aside class="auth-aside" aria-hidden="true">
+    <div class="auth-aside-inner">
+      <span class="eyebrow eyebrow-light"><svg class="icon"><use href="#i-leaf"/></svg> BinClean</span>
+      <h2>One photo.<br>One pin. Done.</h2>
+      <ul class="auth-points">
+        <li><svg class="icon"><use href="#i-camera"/></svg> Snap a photo of the bin</li>
+        <li><svg class="icon"><use href="#i-pin"/></svg> Drop a pin on the exact spot</li>
+        <li><svg class="icon"><use href="#i-map"/></svg> Follow every report on the live map</li>
+      </ul>
+      <p class="auth-credit">Sir M. Visvesvaraya Institute of Technology<br>Dept. of Information Science &amp; Engineering</p>
+    </div>
+  </aside>
+</div>
+{% endblock %}
