@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Report a bin — BinClean{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Report a bin</h1>
+    <p class="muted">One photo, one pin — that's all it takes.</p>
+  </div>
+  <a class="btn btn-ghost" href="/home">← Back to reports</a>
+</div>
+
+<div class="report-layout">
+  <form id="reportForm" class="card card-pad stack" method="post" action="/report"
+        enctype="multipart/form-data" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+
+    <label class="field">
+      <span class="label">What's wrong?</span>
+      <input class="input" name="title" id="title" required maxlength="120"
+             placeholder="e.g. Overflowing bin near MVIT gate 2">
+    </label>
+
+    <label class="field">
+      <span class="label">Details</span>
+      <textarea class="textarea" name="description" id="description" required maxlength="1000"
+                rows="4" placeholder="How full is it? How long has it been there? Any landmark?"></textarea>
+      <span class="hint"><span id="descCount">0</span>/1000</span>
+    </label>
+
+    <div class="field">
+      <span class="label">Photo of the bin</span>
+      <div class="dropzone" id="dropzone" role="button" tabindex="0"
+           aria-label="Add a photo of the bin">
+        <input type="file" id="fileInput" name="image" accept="image/jpeg,image/png,image/webp" hidden>
+        <div class="dz-empty" id="dzEmpty">
+          <span class="dz-icon"><svg class="icon"><use href="#i-camera"/></svg></span>
+          <strong>Take or choose a photo</strong>
+          <span class="muted">JPG · PNG · WebP — up to 10 MB</span>
+          <div class="dz-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="cameraBtn">
+              <svg class="icon"><use href="#i-camera"/></svg> Take photo
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="galleryBtn">
+              <svg class="icon"><use href="#i-image"/></svg> Gallery
+            </button>
+          </div>
+        </div>
+        <div class="dz-preview" id="dzPreview" hidden>
+          <img id="previewImg" alt="Selected photo preview">
+          <div class="dz-preview-bar">
+            <span class="muted" id="fileMeta"></span>
+            <button type="button" class="btn btn-sm btn-danger-ghost" id="removeFileBtn">
+              <svg class="icon"><use href="#i-x"/></svg> Remove
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="label">Location</span>
+      <div class="loc-status" id="locStatus" role="status" aria-live="polite">
+        <span class="loc-icon" id="locIcon"><svg class="icon"><use href="#i-crosshair"/></svg></span>
+        <div class="loc-text">
+          <strong id="locTitle">No pin yet</strong>
+          <span class="muted" id="locDetail">Tap the map to drop a pin — or use Locate.</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="locateBtn">
+          <svg class="icon"><use href="#i-crosshair"/></svg> Locate
+        </button>
+      </div>
+      <input type="hidden" name="latitude" id="lat">
+      <input type="hidden" name="longitude" id="lon">
+    </div>
+
+    <button class="btn btn-primary btn-lg btn-block" id="submitBtn" type="submit">
+      <svg class="icon"><use href="#i-upload"/></svg> Submit report
+    </button>
+    <p class="hint center">Your report appears on the live map the moment you send it.</p>
+  </form>
+
+  <aside class="report-side">
+    <div class="card card-pad">
+      <div class="side-head">
+        <h2>Pin the exact spot</h2>
+        <span class="muted">Tap map · drag pin</span>
+      </div>
+      <div id="pickMap" class="pick-map" aria-label="Map to choose the bin location"></div>
+      <p class="muted map-coords" id="mapCoords">No pin yet — use GPS or tap the map.</p>
+    </div>
+    <div class="card card-pad tips-card">
+      <h2>Good reports get seen faster</h2>
+      <ul class="tips">
+        <li><svg class="icon"><use href="#i-check"/></svg> Shoot the bin from 1–2 m away</li>
+        <li><svg class="icon"><use href="#i-check"/></svg> Mention a landmark (gates, shops, blocks)</li>
+        <li><svg class="icon"><use href="#i-check"/></svg> One photo per bin is enough</li>
+      </ul>
+    </div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/leaflet/leaflet.js" defer></script>
+<script src="/static/js/report.js" defer></script>
+{% endblock %}

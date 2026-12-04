@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Reports — BinClean{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Hi, {{ user.username }} <span class="wave" aria-hidden="true">👋</span></h1>
+    <p class="muted">
+      {{ stats.total }} report{{ 's' if stats.total != 1 }} on the map —
+      the latest is at the top.
+    </p>
+  </div>
+  <div class="page-head-actions">
+    <a class="btn btn-ghost" href="/map"><svg class="icon"><use href="#i-map"/></svg> Live map</a>
+    <a class="btn btn-primary" href="/report"><svg class="icon"><use href="#i-plus"/></svg> New report</a>
+  </div>
+</div>
+
+{% if rows %}
+<div class="feed-grid">
+  {% for r in rows %}
+  <article class="report-card">
+    <div class="report-media">
+      <button class="media-btn" type="button" data-lightbox="/uploads/{{ r.image }}" data-lightbox-alt="{{ r.title }}">
+        <img src="/uploads/{{ r.image }}" alt="Photo of {{ r.title }}" loading="lazy">
+      </button>
+      <span class="status-pill is-open"><span class="pulse-dot"></span> Open</span>
+    </div>
+    <div class="report-body">
+      <div class="report-top">
+        <h3>{{ r.title }}</h3>
+        <span class="muted report-time" data-ts="{{ r.created_at }}">{{ r.created_at|timeago }}</span>
+      </div>
+      <p class="report-desc">{{ r.description }}</p>
+      <div class="report-meta">
+        <span><svg class="icon"><use href="#i-pin"/></svg> {{ '%.5f'|format(r.latitude) }}, {{ '%.5f'|format(r.longitude) }}</span>
+        <span><svg class="icon"><use href="#i-user"/></svg> {{ r.username }}</span>
+        <a href="https://www.google.com/maps?q={{ r.latitude }},{{ r.longitude }}" target="_blank" rel="noopener">
+          Open map <svg class="icon"><use href="#i-external"/></svg>
+        </a>
+      </div>
+
+      {% if r.user_id == user.id %}
+      <div class="report-actions">
+        <form method="post" action="/reports/{{ r.id }}/delete"
+              data-confirm="Delete this report? This cannot be undone.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-sm btn-danger-ghost" type="submit">
+            <svg class="icon"><use href="#i-trash"/></svg> Delete
+          </button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty">
+  <span class="empty-icon"><svg class="icon"><use href="#i-bin"/></svg></span>
+  <h2>No reports yet</h2>
+  <p class="muted">The neighbourhood is clean. Spotted an overflowing bin? Be the first to report it.</p>
+  <a class="btn btn-primary" href="/report"><svg class="icon"><use href="#i-camera"/></svg> Report a bin</a>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Live map — BinClean{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+{% endblock %}
+{% block mainclass %}map-main{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div class="map-shell">
+  <h1 class="sr-only">Live map of bin reports</h1>
+  <div id="map" class="map-canvas"></div>
+
+  <div class="map-topbar">
+    <div class="map-topbar-inner glass">
+      <a class="iconbtn" href="/home" aria-label="Back to reports">
+        <svg class="icon flip-x"><use href="#i-arrow"/></svg>
+      </a>
+      <div class="map-title">
+        <strong>Live map</strong>
+        <span class="muted" id="mapCount">Loading…</span>
+      </div>
+      <button class="iconbtn" id="locateBtn" type="button" aria-label="Show my location" title="My location">
+        <svg class="icon"><use href="#i-crosshair"/></svg>
+      </button>
+      <button class="iconbtn" id="refreshBtn" type="button" aria-label="Refresh reports" title="Refresh">
+        <svg class="icon"><use href="#i-refresh"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="map-status glass" id="mapStatus">Loading reports…</div>
+
+  <div class="map-legend glass">
+    <span><span class="dot dot-open"></span> Open report</span>
+    <span><span class="dot dot-me"></span> You are here</span>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/leaflet/leaflet.js" defer></script>
+<script src="/static/js/map.js" defer></script>
+{% endblock %}
