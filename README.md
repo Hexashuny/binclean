@@ -16,16 +16,25 @@ so reports aren't just hearsay.
 - **Report a bin** — title, details, a photo (JPG/PNG/WebP, 10 MB max) and a
   location. Tap the map to drop a pin, drag to fine-tune it, or hit *Locate* to
   use your GPS position.
+- **Detail pages** — every report has its own page with the full photo (click to
+  enlarge), the note, coordinates, a "Show on map" jump and a Google Maps link.
+  Linked from the feed and from the map popup.
 - **Home feed** — every report as a card with its photo, note, pin coordinates,
   reporter and a Google Maps link. You can delete your own reports.
 - **Live map** — every open report pinned where it happened, refreshed every
   15 seconds while the tab is open.
+- **Image pipeline** — uploads are fully decoded server-side and re-encoded to
+  JPEG, capped at 1920 px, with 640 px and 160 px thumbnails for the feed and
+  map. Re-encoding also strips EXIF, so the photographer's GPS never ends up on
+  the public map.
 - **Small things done properly** — server-side validation everywhere, rate limits
   on login and report submission, security headers (CSP, nosniff, frame-deny),
-  and a photo that must actually be an image (magic-byte check, not just a
-  content type).
+  CSRF on every POST (logout included), and login redirects that can't be pointed
+  off-site.
 
 ![Report form](docs/screenshots/report.png)
+
+![Report detail page](docs/screenshots/detail.png)
 
 ## Run it locally
 
@@ -62,9 +71,11 @@ cd web
 python3 test_smoke.py
 ```
 
-Covers the landing page, auth flow, report submission (with a real multipart
-upload), the JSON API, photo serving, path-traversal rejection, CSRF rejection
-and the ownership check on delete.
+Covers the landing page, auth flow (including the login redirect and
+logout-as-POST), report submission with a real multipart upload, the image
+pipeline (fake images rejected, thumbnails generated and cleaned up on delete),
+the JSON API, photo serving, path traversal, CSRF and the ownership check on
+delete.
 
 ## Roadmap
 
