@@ -4,6 +4,7 @@
 # Runtime data (never commit)
 data/
 uploads/
+backups/
 *.db
 *.db-journal
 *.db-wal
