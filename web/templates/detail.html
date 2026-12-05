@@ -21,10 +21,14 @@
 
 <div class="detail-wrap">
   <div class="card card-pad">
+    {% if r.image %}
     <button class="media-btn detail-media" type="button"
             data-lightbox="/uploads/{{ r.image }}" data-lightbox-alt="{{ r.title }}">
-      <img src="/uploads/{{ r.image[:-4] }}t.jpg" alt="Photo of {{ r.title }}">
+      <img src="/uploads/{{ r.image|thumb }}" alt="Photo of {{ r.title }}">
     </button>
+    {% else %}
+    <div class="media-empty"><svg class="icon"><use href="#i-image"/></svg> No photo</div>
+    {% endif %}
 
     <p class="detail-desc">{{ r.description }}</p>
     <p class="muted detail-coords">

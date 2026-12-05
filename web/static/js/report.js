@@ -106,6 +106,7 @@
     fileInput.click();
   });
   $("#dropzone").addEventListener("keydown", (e) => {
+    if (e.target !== e.currentTarget) return; // let the photo buttons handle their own keys
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       fileInput.removeAttribute("capture");

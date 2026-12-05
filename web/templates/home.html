@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Reports — BinClean{% endblock %}
 {% block content %}
+{% macro page_link(p) %}?q={{ filters.q|urlencode }}&amp;scope={{ filters.scope }}&amp;page={{ p }}{% endmacro %}
+
 <div class="page-head">
   <div>
     <h1>Hi, {{ user.username }} <span class="wave" aria-hidden="true">👋</span></h1>
     <p class="muted">
-      {{ stats.total }} report{{ 's' if stats.total != 1 }} on the map —
-      the latest is at the top.
+      {{ stats.total }} report{{ 's' if stats.total != 1 }} on the map — the latest is at the top.
     </p>
   </div>
   <div class="page-head-actions">
@@ -15,14 +16,35 @@
   </div>
 </div>
 
+<form class="filterbar" method="get" action="/home" role="search">
+  <div class="filter-search">
+    <svg class="icon"><use href="#i-search"/></svg>
+    <input class="input" type="search" name="q" value="{{ filters.q }}"
+           placeholder="Search title or description…" aria-label="Search reports">
+  </div>
+  <select class="select" name="scope" aria-label="Scope filter" data-autosubmit>
+    <option value="all" {% if filters.scope == 'all' %}selected{% endif %}>Everyone's reports</option>
+    <option value="mine" {% if filters.scope == 'mine' %}selected{% endif %}>Only mine</option>
+  </select>
+  <button class="btn btn-ghost" type="submit"><svg class="icon"><use href="#i-search"/></svg> Search</button>
+</form>
+
+<div class="result-line">
+  <span class="muted">{{ total }} report{{ 's' if total != 1 }}{% if filters.q %} for “{{ filters.q }}”{% endif %}</span>
+</div>
+
 {% if rows %}
 <div class="feed-grid">
   {% for r in rows %}
   <article class="report-card">
     <div class="report-media">
+      {% if r.image %}
       <button class="media-btn" type="button" data-lightbox="/uploads/{{ r.image }}" data-lightbox-alt="{{ r.title }}">
-        <img src="/uploads/{{ r.image[:-4] }}t.jpg" alt="Photo of {{ r.title }}" loading="lazy">
+        <img src="/uploads/{{ r.image|thumb }}" alt="Photo of {{ r.title }}" loading="lazy">
       </button>
+      {% else %}
+      <div class="media-empty"><svg class="icon"><use href="#i-image"/></svg> No photo</div>
+      {% endif %}
       <span class="status-pill is-open"><span class="pulse-dot"></span> Open</span>
     </div>
     <div class="report-body">
@@ -54,11 +76,26 @@
   </article>
   {% endfor %}
 </div>
+
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pagination">
+  {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="{{ page_link(page - 1) }}">← Newer</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn btn-ghost btn-sm" href="{{ page_link(page + 1) }}">Older →</a>{% endif %}
+</nav>
+{% endif %}
+
 {% else %}
 <div class="empty">
   <span class="empty-icon"><svg class="icon"><use href="#i-bin"/></svg></span>
-  <h2>No reports yet</h2>
-  <p class="muted">The neighbourhood is clean. Spotted an overflowing bin? Be the first to report it.</p>
+  <h2>No reports here… yet</h2>
+  <p class="muted">
+    {% if filters.q or filters.scope != 'all' %}
+      Nothing matches these filters. <a href="/home">Clear filters</a>
+    {% else %}
+      The neighbourhood is clean. Spotted an overflowing bin? Be the first to report it.
+    {% endif %}
+  </p>
   <a class="btn btn-primary" href="/report"><svg class="icon"><use href="#i-camera"/></svg> Report a bin</a>
 </div>
 {% endif %}
