@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import math
 import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
+import warnings
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +30,8 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from PIL import Image, ImageOps
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -136,7 +141,8 @@ async def security_headers(request: Request, call_next):
     resp.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; base-uri 'none'; form-action 'self'; "
-        "img-src 'self' data: https://server.arcgisonline.com; "
+        # blob: is for the local photo preview in the report form
+        "img-src 'self' data: blob: https://server.arcgisonline.com; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; script-src 'self'",
     )
@@ -249,6 +255,18 @@ def render(request: Request, name: str, status_code: int = 200, **kw):
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
+def safe_next(target: str) -> str:
+    """Only same-site relative redirects — blocks //evil.com and friends."""
+    return target if target.startswith("/") and not target.startswith("//") else ""
+
+
+def check_rid(rid: int) -> int:
+    # SQLite only takes 64-bit ids; anything bigger would blow up on bind.
+    if not 0 < rid < 2**63:
+        raise HTTPException(404, "Report not found.")
+    return rid
+
+
 # ------------------------------------------------------------------- stats
 def get_stats(conn: sqlite3.Connection) -> dict:
     total = conn.execute("SELECT COUNT(*) AS n FROM reports").fetchone()["n"]
@@ -282,20 +300,23 @@ def login_submit(
     check_csrf(request, csrf)
     ip = request.client.host if request.client else "?"
     username = username.strip()
+
+    def fail(msg: str, code: int):
+        return render(request, "login.html", status_code=code, next=next,
+                      username_value=username, error=msg)
+
     if not LOGIN_LIMIT.allow(f"{ip}|{username.lower()}"):
-        return render(request, "login.html", status_code=429, next=next,
-                      error="Too many attempts. Please wait a few minutes and try again.")
+        return fail("Too many attempts. Please wait a few minutes and try again.", 429)
     with db() as conn:
         row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
     if not row or not verify_password(password, row["password_hash"]):
         if not row:
             verify_password(password, _DUMMY_HASH)
-        return render(request, "login.html", status_code=401, next=next,
-                      error="Invalid username or password.")
+        return fail("Invalid username or password.", 401)
     request.session.clear()
     request.session.update(uid=row["id"], username=row["username"],
                            is_admin=row["is_admin"], csrf=secrets.token_urlsafe(32))
-    return RedirectResponse("/home", status_code=303)
+    return RedirectResponse(safe_next(next) or "/home", status_code=303)
 
 
 @app.get("/register", response_class=HTMLResponse)
@@ -317,7 +338,8 @@ def register_submit(
     username = username.strip()
 
     def fail(msg: str, code: int = 400):
-        return render(request, "register.html", status_code=code, error=msg)
+        return render(request, "register.html", status_code=code,
+                      username_value=username, error=msg)
 
     if not re.fullmatch(r"[A-Za-z0-9_.\-]{3,24}", username):
         return fail("Username must be 3–24 characters (letters, numbers, dot, dash, underscore).")
@@ -336,8 +358,17 @@ def register_submit(
     return RedirectResponse("/home?ok=registered", status_code=303)
 
 
-@app.get("/logout")
-def logout(request: Request):
+@app.post("/logout")
+async def logout(request: Request):
+    # POST + CSRF: a GET logout can be triggered by any <img src> on the web.
+    # Refuse bodies from sessions we didn't issue before parsing the form.
+    if not request.session.get("csrf"):
+        raise HTTPException(403, "Your session expired. Reload the page and try again.")
+    form = await request.form()
+    try:
+        check_csrf(request, str(form.get("csrf") or ""))
+    finally:
+        await form.close()
     request.session.clear()
     return RedirectResponse("/?ok=loggedout", status_code=303)
 
@@ -361,18 +392,62 @@ def report_page(request: Request):
     return render(request, "report.html", active="report")
 
 
-_EXT_BY_TYPE = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+# ------------------------------------------------------------------- images
+MAX_PIXELS = 24_000_000  # ~24 MP; a 10 MB file can still be huge once decoded
+# Decoding + resizing pegs a core and briefly holds a lot of RAM, so allow at
+# most two of these at once no matter how many uploads arrive together.
+_IMAGE_SLOTS = threading.BoundedSemaphore(2)
 
 
-def _image_ext(content_type: Optional[str], data: bytes) -> Optional[str]:
-    ext = _EXT_BY_TYPE.get((content_type or "").split(";")[0].strip().lower())
-    if ext == "jpg" and data[:3] == b"\xff\xd8\xff":
-        return ext
-    if ext == "png" and data[:8] == b"\x89PNG\r\n\x1a\n":
-        return ext
-    if ext == "webp" and data[8:12] == b"WEBP":
-        return ext
-    return None
+def thumb_name(name: Optional[str], kind: str = "t") -> Optional[str]:
+    return name[:-4] + kind + ".jpg" if name else None
+
+
+def _write_jpeg(img: Image.Image, name: str, max_side: int, quality: int) -> None:
+    copy = img.copy()
+    copy.thumbnail((max_side, max_side), Image.LANCZOS)
+    copy.save(UPLOAD_DIR / name, "JPEG", quality=quality, optimize=True)
+
+
+def save_image(data: bytes) -> str:
+    """Decode, re-encode and store as JPEG + thumbnails.
+
+    Re-encoding is deliberate: it caps the stored size AND strips EXIF,
+    which otherwise carries the photographer's GPS position.
+    """
+    with _IMAGE_SLOTS:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                im = Image.open(io.BytesIO(data))
+                if im.size[0] * im.size[1] > MAX_PIXELS:
+                    raise ValueError("image too large")
+                im.load()
+        except Exception as exc:  # UnidentifiedImageError, bombs, truncated files…
+            raise ValueError("not a readable image") from exc
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            rgba = im.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[-1])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        name = f"{uuid.uuid4().hex}.jpg"
+        try:
+            _write_jpeg(im, name, 1920, 82)
+            _write_jpeg(im, thumb_name(name), 640, 78)
+            _write_jpeg(im, thumb_name(name, "s"), 160, 75)
+        except OSError:
+            delete_image(name)  # don't leave half-written files behind
+            raise
+        return name
+
+
+def delete_image(name: Optional[str]) -> None:
+    for variant in (name, thumb_name(name), thumb_name(name, "s")):
+        if variant:
+            (UPLOAD_DIR / Path(variant).name).unlink(missing_ok=True)
 
 
 @app.post("/report", response_class=HTMLResponse)
@@ -410,18 +485,23 @@ async def report_submit(request: Request):
         data = await image.read(MAX_UPLOAD + 1)
         if len(data) > MAX_UPLOAD:
             fail("Photo is too large (max 10 MB).", 413)
-        ext = _image_ext(getattr(image, "content_type", None), data)
-        if not ext:
+        try:
+            img_name = await run_in_threadpool(save_image, data)
+        except ValueError:
             fail("That file doesn't look like a photo. Please attach a JPG/PNG/WebP image.")
-        img_name = uuid.uuid4().hex + "." + ext
-        (UPLOAD_DIR / img_name).write_bytes(data)
+        except OSError:
+            fail("Could not store the photo right now — please try again.", 500)
 
-        with db() as conn:
-            conn.execute(
-                """INSERT INTO reports (user_id, username, title, description,
-                       latitude, longitude, image) VALUES (?,?,?,?,?,?,?)""",
-                (user["id"], user["username"], title, description, lat, lon, img_name),
-            )
+        try:
+            with db() as conn:
+                conn.execute(
+                    """INSERT INTO reports (user_id, username, title, description,
+                           latitude, longitude, image) VALUES (?,?,?,?,?,?,?)""",
+                    (user["id"], user["username"], title, description, lat, lon, img_name),
+                )
+        except sqlite3.Error:
+            delete_image(img_name)  # don't leave orphaned files behind
+            raise
         return RedirectResponse("/home?ok=reported", status_code=303)
     finally:
         await form.close()
@@ -432,6 +512,7 @@ async def delete_report(request: Request, rid: int):
     user = session_user(request)
     if not user:
         raise HTTPException(401, "Sign in first.")
+    check_rid(rid)
     form = await request.form()
     try:
         check_csrf(request, str(form.get("csrf") or ""))
@@ -441,7 +522,7 @@ async def delete_report(request: Request, rid: int):
                 raise HTTPException(404, "Report not found.")
             if row["user_id"] != user["id"]:
                 raise HTTPException(403, "You can only delete your own reports.")
-            (UPLOAD_DIR / Path(row["image"]).name).unlink(missing_ok=True) if row["image"] else None
+            delete_image(row["image"])
             conn.execute("DELETE FROM reports WHERE id=?", (rid,))
     finally:
         await form.close()
@@ -454,6 +535,18 @@ def map_page(request: Request):
     if not session_user(request):
         return RedirectResponse("/login", status_code=303)
     return render(request, "map.html", active="map")
+
+
+@app.get("/reports/{rid}", response_class=HTMLResponse)
+def report_detail(request: Request, rid: int):
+    if not session_user(request):
+        return RedirectResponse(f"/login?next=/reports/{rid}", status_code=303)
+    check_rid(rid)
+    with db() as conn:
+        row = conn.execute("SELECT * FROM reports WHERE id=?", (rid,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Report not found.")
+    return render(request, "detail.html", r=row)
 
 
 @app.get("/api/reports")
@@ -472,7 +565,9 @@ def api_reports(request: Request):
 
 
 # ----------------------------------------------------------------- uploads
-_UPLOAD_RE = re.compile(r"^([a-f0-9]{32})\.(jpg|png|webp)$")
+# Reports filed before the thumbnail pipeline keep their original
+# .jpg/.png/.webp file and have no thumbs on disk; we derive those on first hit.
+_UPLOAD_RE = re.compile(r"^([a-f0-9]{32})([ts])?\.(jpg|png|webp)$")
 _MEDIA = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 
@@ -481,10 +576,25 @@ def uploaded_file(name: str):
     m = _UPLOAD_RE.fullmatch(name)
     if not m:
         raise HTTPException(404, "Not found.")
-    path = UPLOAD_DIR / m.group(0)
+    path = UPLOAD_DIR / name
     if not path.exists():
-        raise HTTPException(404, "Not found.")
-    return FileResponse(path, media_type=_MEDIA[m.group(2)],
+        base = next(
+            (UPLOAD_DIR / (m.group(1) + ext) for ext in (".jpg", ".png", ".webp")
+             if (UPLOAD_DIR / (m.group(1) + ext)).exists()),
+            None,
+        )
+        if not (m.group(2) and base):
+            raise HTTPException(404, "Not found.")
+        try:
+            with Image.open(base) as im:
+                if im.size[0] * im.size[1] > MAX_PIXELS:
+                    raise ValueError("image too large")
+                kind = m.group(2)
+                _write_jpeg(im.convert("RGB"), name, 640 if kind == "t" else 160,
+                            78 if kind == "t" else 75)
+        except Exception:
+            raise HTTPException(404, "Not found.")
+    return FileResponse(path, media_type=_MEDIA[name.rsplit(".", 1)[1]],
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
