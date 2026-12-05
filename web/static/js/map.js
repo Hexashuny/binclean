@@ -15,6 +15,7 @@
   ).addTo(map);
 
   const layer = L.layerGroup().addTo(map);
+  const markers = new Map(); // report id -> marker, for ?focus=<id>
   let reports = [];
   let meMarker = null;
 
@@ -30,7 +31,7 @@
     el.className = "popup-card";
     if (r.image) {
       const img = document.createElement("img");
-      img.src = "/uploads/" + r.image;
+      img.src = "/uploads/" + r.image.slice(0, -4) + "t.jpg";
       img.alt = "";
       img.loading = "lazy";
       el.appendChild(img);
@@ -56,6 +57,10 @@
 
     const actions = document.createElement("div");
     actions.className = "popup-actions";
+    const details = document.createElement("a");
+    details.href = "/reports/" + r.id;
+    details.textContent = "Details";
+    actions.appendChild(details);
     const link = document.createElement("a");
     link.href = `https://www.google.com/maps?q=${r.latitude},${r.longitude}`;
     link.target = "_blank";
@@ -68,10 +73,12 @@
 
   function render() {
     layer.clearLayers();
+    markers.clear();
     for (const r of reports) {
       const m = L.marker([parseFloat(r.latitude), parseFloat(r.longitude)], { icon: pinIcon });
       m.bindPopup(popupFor(r));
       layer.addLayer(m);
+      markers.set(String(r.id), m);
     }
     $("#mapCount").textContent = `${reports.length} report${reports.length === 1 ? "" : "s"}`;
     $("#mapStatus").textContent =
@@ -88,12 +95,27 @@
     );
   }
 
+  // Coming from a detail page's "Show on map": zoom to that report and open it.
+  let focused = false;
+  function focusFromUrl() {
+    if (focused) return;
+    const id = new URLSearchParams(location.search).get("focus");
+    if (!id) { focused = true; return; }
+    const r = reports.find((x) => String(x.id) === id);
+    if (!r) return;
+    focused = true;
+    map.setView([parseFloat(r.latitude), parseFloat(r.longitude)], 16);
+    const m = markers.get(id);
+    if (m) setTimeout(() => m.openPopup(), 350);
+  }
+
   async function load() {
     try {
       const data = await api("/api/reports");
       reports = data.reports;
       render();
       fitAll();
+      focusFromUrl();
     } catch (err) {
       $("#mapStatus").textContent = "⚠ " + err.message;
     }

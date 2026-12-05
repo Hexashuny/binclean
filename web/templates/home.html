@@ -21,13 +21,13 @@
   <article class="report-card">
     <div class="report-media">
       <button class="media-btn" type="button" data-lightbox="/uploads/{{ r.image }}" data-lightbox-alt="{{ r.title }}">
-        <img src="/uploads/{{ r.image }}" alt="Photo of {{ r.title }}" loading="lazy">
+        <img src="/uploads/{{ r.image[:-4] }}t.jpg" alt="Photo of {{ r.title }}" loading="lazy">
       </button>
       <span class="status-pill is-open"><span class="pulse-dot"></span> Open</span>
     </div>
     <div class="report-body">
       <div class="report-top">
-        <h3>{{ r.title }}</h3>
+        <h3><a href="/reports/{{ r.id }}">{{ r.title }}</a></h3>
         <span class="muted report-time" data-ts="{{ r.created_at }}">{{ r.created_at|timeago }}</span>
       </div>
       <p class="report-desc">{{ r.description }}</p>

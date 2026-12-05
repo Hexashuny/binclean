@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }} — BinClean{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="back-link" href="/home">← All reports</a>
+    <h1>{{ r.title }}</h1>
+    <p class="muted">
+      <span class="status-pill is-open"><span class="pulse-dot"></span> Open</span>
+      Report #{{ r.id }} · by {{ r.username }} · {{ r.created_at|timeago }}
+    </p>
+  </div>
+  <div class="page-head-actions">
+    <a class="btn btn-ghost" href="/map?focus={{ r.id }}"><svg class="icon"><use href="#i-map"/></svg> Show on map</a>
+    <a class="btn btn-ghost" target="_blank" rel="noopener"
+       href="https://www.google.com/maps?q={{ r.latitude }},{{ r.longitude }}">
+      Google Maps <svg class="icon"><use href="#i-external"/></svg>
+    </a>
+  </div>
+</div>
+
+<div class="detail-wrap">
+  <div class="card card-pad">
+    <button class="media-btn detail-media" type="button"
+            data-lightbox="/uploads/{{ r.image }}" data-lightbox-alt="{{ r.title }}">
+      <img src="/uploads/{{ r.image[:-4] }}t.jpg" alt="Photo of {{ r.title }}">
+    </button>
+
+    <p class="detail-desc">{{ r.description }}</p>
+    <p class="muted detail-coords">
+      <svg class="icon"><use href="#i-pin"/></svg>
+      Pinned at {{ '%.5f'|format(r.latitude) }}, {{ '%.5f'|format(r.longitude) }}
+    </p>
+
+    {% if r.user_id == user.id %}
+    <div class="report-actions">
+      <form method="post" action="/reports/{{ r.id }}/delete"
+            data-confirm="Delete report #{{ r.id }}? This cannot be undone.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-sm btn-danger-ghost" type="submit">
+          <svg class="icon"><use href="#i-trash"/></svg> Delete report
+        </button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

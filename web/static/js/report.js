@@ -120,6 +120,9 @@
     $("#descCount").textContent = e.target.value.length;
   });
 
+  const submitBtn = $("#submitBtn");
+  const submitHtml = submitBtn.innerHTML;
+
   form.addEventListener("submit", (e) => {
     if (!latInput.value || !lonInput.value) {
       e.preventDefault();
@@ -131,7 +134,14 @@
       toast("Please attach a photo of the bin.", "err");
       return;
     }
-    $("#submitBtn").disabled = true;
-    $("#submitBtn").textContent = "Sending…";
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Sending…";
+  });
+
+  // Browsers restore pages from bfcache when the user hits Back — without this
+  // the button stays disabled and the form can't be sent a second time.
+  window.addEventListener("pageshow", () => {
+    submitBtn.disabled = false;
+    submitBtn.innerHTML = submitHtml;
   });
 })();

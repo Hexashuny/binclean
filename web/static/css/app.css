@@ -1500,3 +1500,7 @@ dialog.modal::backdrop { background: rgba(4, 16, 10, 0.55); backdrop-filter: blu
   #printSheet .print-stop-title { font-weight: 600; font-size: 14px; }
   #printSheet .print-stop-meta { font-size: 12px; color: #333; }
 }
+
+/* Logout is a POST form now; keep it looking like the old icon link. */
+.nav-logout { display: inline; }
+.nav-logout .iconbtn { background: none; border: 0; cursor: pointer; }
