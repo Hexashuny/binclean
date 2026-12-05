@@ -150,6 +150,86 @@ tok = csrf_of("/login")
 res = client.post("/login", data={"csrf": tok, "username": "priya", "password": "secret1", "next": "//evil.example"})
 check(res.status_code == 303 and res.headers["location"] == "/home", "off-site next is ignored")
 
+# feed search, scope and pagination ------------------------------------
+tok = csrf_of("/home")
+for i in range(13):
+    res = client.post(
+        "/report",
+        data={
+            "csrf": tok,
+            "title": f"Bench bin {i}",
+            "description": "Second test round — feed pagination.",
+            "latitude": str(12.80 + i * 0.01),
+            "longitude": str(77.50 + i * 0.01),
+        },
+        files={"image": ("bin.jpg", JPEG, "image/jpeg")},
+    )
+    assert res.status_code == 303, res.status_code
+data = client.get("/api/reports").json()
+check(data["count"] == 13 and data["latest"] == data["reports"][0]["id"], "api exposes count and latest")
+res = client.get("/home?q=Bench")
+check(res.text.count('class="report-card"') == 12 and "Page 1 of 2" in res.text, "search fills page one of two")
+res = client.get("/home?q=Bench&page=2")
+check(res.text.count('class="report-card"') == 1, "page two has the last report")
+res = client.get("/home?q=nothing-matches-this")
+check(res.text.count('class="report-card"') == 0 and "Nothing matches" in res.text, "empty search shows the filter empty state")
+check("0 reports" in res.text, "result line reflects zero matches")
+res = client.get("/home?scope=mine")
+check(res.text.count('class="report-card"') == 12 and "13 report" in res.text, "scope=mine shows only my reports")
+res = client.get("/home", params={"q": "%"})
+check(res.text.count('class="report-card"') == 0, "percent in search is literal")
+res = client.get("/home", params={"q": "_"})
+check(res.text.count('class="report-card"') == 0, "underscore in search is literal")
+res = client.get("/home")
+
+# duplicate guard ------------------------------------------------------
+tok = csrf_of("/home")
+res = client.post(
+    "/report",
+    data={
+        "csrf": tok,
+        "title": "Bench bin 0 again",
+        "description": "Same spot as an existing report.",
+        "latitude": "12.80",
+        "longitude": "77.50",
+    },
+    files={"image": ("bin.jpg", JPEG, "image/jpeg")},
+)
+check(res.status_code == 409 and "within 50" in res.text, "report within 50 m of an existing one is refused")
+
+# caching --------------------------------------------------------------
+img = client.get("/api/reports").json()["reports"][0]["image"]
+res = client.get(f"/uploads/{img}")
+etag = res.headers.get("etag", "")
+check(res.status_code == 200 and etag, "uploads carry an ETag")
+res = client.get(f"/uploads/{img}", headers={"If-None-Match": etag})
+check(res.status_code == 304, "matching ETag gets a 304")
+res = client.get("/static/css/app.css")
+check("max-age" in res.headers.get("cache-control", ""), "static files are cacheable")
+
+# duplicate distance box at high latitude (unit check) ------------------
+import app as app_module  # noqa: E402
+
+with app_module.db() as conn:
+    conn.execute(
+        "INSERT INTO reports (user_id, username, title, description, latitude, longitude, image)"
+        " VALUES (1, 'unit', 'Polar bin', 'High latitude check.', 85, 10, '')"
+    )
+    check(app_module.nearby_report(conn, 85.0, 10.0031), "duplicate box works at high latitude")
+    conn.execute("DELETE FROM reports WHERE username = 'unit'")
+
+# register rate limit (patched small so the test stays quick) ----------
+app_module.REGISTER_LIMIT = app_module.Sliding(2, 3600)
+for name in ("kim", "lee"):
+    c = TestClient(app, follow_redirects=False)
+    t = CSRF_RE.search(c.get("/register").text).group(1)
+    res = c.post("/register", data={"csrf": t, "username": name, "password": "secret1", "confirm": "secret1"})
+    assert res.status_code == 303, (name, res.status_code)
+c = TestClient(app, follow_redirects=False)
+t = CSRF_RE.search(c.get("/register").text).group(1)
+res = c.post("/register", data={"csrf": t, "username": "max", "password": "secret1", "confirm": "secret1"})
+check(res.status_code == 429, "registration limit applies after successful sign-ups")
+
 # odd ids --------------------------------------------------------------
 check(client.get(f"/reports/{2**63}").status_code == 404, "out-of-range id is a 404")
 tok = csrf_of("/home")
@@ -159,8 +239,6 @@ anon = TestClient(app, follow_redirects=False)
 check(anon.post("/logout", data={}).status_code == 403, "logout without a session is refused")
 
 # legacy photos (pre-thumbnail uploads) --------------------------------
-import app as app_module  # noqa: E402
-
 legacy = "b" * 32
 buf = io.BytesIO()
 Image.new("RGB", (320, 240), (60, 120, 200)).save(buf, "PNG")
@@ -175,5 +253,21 @@ res = client.get(f"/uploads/{legacy}.png")
 check(res.status_code == 200 and res.headers["content-type"] == "image/png", "legacy png still served")
 res = client.get(f"/uploads/{legacy}t.jpg")
 check(res.status_code == 200 and res.headers["content-type"] == "image/jpeg", "legacy thumbnail derived on demand")
+
+webp = "c" * 32
+buf = io.BytesIO()
+Image.new("RGB", (320, 240), (200, 120, 60)).save(buf, "WEBP")
+with app_module.db() as conn:
+    (app_module.UPLOAD_DIR / f"{webp}.webp").write_bytes(buf.getvalue())
+    conn.execute(
+        "INSERT INTO reports (user_id, username, title, description, latitude, longitude, image)"
+        " VALUES (1, 'legacy', 'Old webp report', 'Filed before thumbnails existed.', 12.95, 77.65, ?)",
+        (f"{webp}.webp",),
+    )
+res = client.get(f"/uploads/{webp}t.jpg")
+check(res.status_code == 200, "legacy webp thumbnail derived on demand")
+res = client.get("/home", params={"q": "Old webp"})
+check(f"/uploads/{webp}t.jpg" in res.text and f"/uploads/{webp}.t.jpg" not in res.text,
+      "feed builds the right thumb URL for .webp")
 
 print("\nall smoke checks passed")

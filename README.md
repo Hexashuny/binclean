@@ -1,5 +1,7 @@
 # BinClean
 
+[![tests](https://github.com/Hexashuny/binclean/actions/workflows/tests.yml/badge.svg)](https://github.com/Hexashuny/binclean/actions/workflows/tests.yml)
+
 Report an overflowing bin with one photo and one map pin — then follow it on a live map.
 
 Built at Sir M. Visvesvaraya Institute of Technology to make it easy for anyone to
@@ -20,17 +22,27 @@ so reports aren't just hearsay.
   enlarge), the note, coordinates, a "Show on map" jump and a Google Maps link.
   Linked from the feed and from the map popup.
 - **Home feed** — every report as a card with its photo, note, pin coordinates,
-  reporter and a Google Maps link. You can delete your own reports.
+  reporter and a Google Maps link. Search by text, switch between everyone's
+  reports and just yours, 12 to a page. You can delete your own reports.
 - **Live map** — every open report pinned where it happened, refreshed every
-  15 seconds while the tab is open.
+  15 seconds while the tab is open — and only redrawn when the list actually
+  changed.
+- **Near-duplicate guard** — a new report within 50 m of an existing one is
+  refused with a pointer to the map, so one overflowing bin doesn't collect ten
+  identical reports.
 - **Image pipeline** — uploads are fully decoded server-side and re-encoded to
   JPEG, capped at 1920 px, with 640 px and 160 px thumbnails for the feed and
   map. Re-encoding also strips EXIF, so the photographer's GPS never ends up on
   the public map.
 - **Small things done properly** — server-side validation everywhere, rate limits
-  on login and report submission, security headers (CSP, nosniff, frame-deny),
-  CSRF on every POST (logout included), and login redirects that can't be pointed
-  off-site.
+  on login, registration and report submission, security headers (CSP, nosniff,
+  frame-deny), CSRF on every POST (logout included), and login redirects that
+  can't be pointed off-site.
+- **Boring speed things** — photos are served with ETags and immutable cache
+  headers, static files are cached for an hour, and the map polls a tiny
+  count/latest pair so idle tabs don't redraw anything.
+
+![Reports feed](docs/screenshots/feed.png)
 
 ![Report form](docs/screenshots/report.png)
 
@@ -68,14 +80,29 @@ Open <http://127.0.0.1:5000>. The SQLite database and uploads land in
 
 ```bash
 cd web
+pip install -r requirements-dev.txt
 python3 test_smoke.py
 ```
 
 Covers the landing page, auth flow (including the login redirect and
 logout-as-POST), report submission with a real multipart upload, the image
 pipeline (fake images rejected, thumbnails generated and cleaned up on delete),
-the JSON API, photo serving, path traversal, CSRF and the ownership check on
-delete.
+feed search/filters/pagination, the duplicate guard, caching headers, rate
+limits, CSRF and the ownership check on delete. CI runs the same suite on every
+push ([workflow](.github/workflows/tests.yml)).
+
+## Deploying
+
+`web/deploy.sh` is the small script this runs behind on a Linux box with pm2:
+copy the app over, fill in `.env` (it refuses placeholder secrets), and it
+starts `run.sh` under pm2 and waits for `/healthz`.
+
+`web/backup.sh` takes a WAL-safe SQLite snapshot plus a tarball of the uploads
+and keeps the newest seven, so it can go straight into cron:
+
+```
+40 3 * * * /path/to/web/backup.sh >> /path/to/web/backups/backup.log 2>&1
+```
 
 ## Roadmap
 
