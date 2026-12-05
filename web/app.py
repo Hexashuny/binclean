@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps
@@ -88,6 +88,9 @@ class Sliding:
 
     def allow(self, key: str) -> bool:
         now = time.monotonic()
+        if len(self.log) > 5000:
+            # Drop stale keys so a long-running process doesn't grow forever.
+            self.log = {k: v for k, v in self.log.items() if v and now - v[-1] < self.window}
         hits = [t for t in self.log.get(key, []) if now - t < self.window]
         if len(hits) >= self.limit:
             self.log[key] = hits
@@ -97,8 +100,10 @@ class Sliding:
         return True
 
 
-LOGIN_LIMIT = Sliding(10, 600)   # per ip+username
-REPORT_LIMIT = Sliding(30, 3600)  # per user
+LOGIN_LIMIT = Sliding(10, 600)     # per ip+username
+REGISTER_LIMIT = Sliding(10, 3600)  # per ip, only successful sign-ups count
+REPORT_LIMIT = Sliding(30, 3600)   # per user
+PER_PAGE = 12  # report cards per feed page
 
 
 def parse_ts(ts: str) -> Optional[datetime]:
@@ -135,6 +140,12 @@ templates.env.filters["initials"] = initials
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    # Cap request bodies up front: anything with a declared size above the
+    # upload limit is refused before the multipart parser gets to spool it.
+    if request.method == "POST":
+        cl = request.headers.get("content-length") or ""
+        if cl.isdigit() and int(cl) > MAX_UPLOAD + 1024 * 1024:
+            return Response("Request body too large.", status_code=413)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
@@ -146,6 +157,9 @@ async def security_headers(request: Request, call_next):
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; script-src 'self'",
     )
+    # Static files rarely change; let browsers hold on to them for a bit.
+    if request.url.path.startswith("/static/") and resp.status_code == 200:
+        resp.headers.setdefault("Cache-Control", "public, max-age=3600")
     return resp
 
 
@@ -155,7 +169,8 @@ async def http_exc_handler(request: Request, exc: StarletteHTTPException):
         return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code)
     return templates.TemplateResponse(
         request, "error.html",
-        {"code": exc.status_code, "message": exc.detail, "csrf": "", "user": None},
+        {"code": exc.status_code, "message": exc.detail, "csrf": "",
+         "user": session_user(request)},
         status_code=exc.status_code,
     )
 
@@ -274,6 +289,27 @@ def get_stats(conn: sqlite3.Connection) -> dict:
     return {"total": total, "open": total}
 
 
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6_371_000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def nearby_report(conn: sqlite3.Connection, lat: float, lon: float, radius_m: float = 50.0) -> bool:
+    # Bounding box first (index-friendly), exact distance only for the few hits.
+    dlat = radius_m / 111_320.0
+    dlon = radius_m / (111_320.0 * max(1e-6, math.cos(math.radians(lat))))
+    rows = conn.execute(
+        "SELECT latitude, longitude FROM reports WHERE latitude BETWEEN ? AND ?"
+        " AND longitude BETWEEN ? AND ?",
+        (lat - dlat, lat + dlat, lon - dlon, lon + dlon),
+    ).fetchall()
+    return any(haversine_m(lat, lon, r["latitude"], r["longitude"]) <= radius_m for r in rows)
+
+
 # ------------------------------------------------------------------ routes
 @app.get("/", response_class=HTMLResponse)
 def landing(request: Request):
@@ -341,6 +377,7 @@ def register_submit(
         return render(request, "register.html", status_code=code,
                       username_value=username, error=msg)
 
+    ip = request.client.host if request.client else "?"
     if not re.fullmatch(r"[A-Za-z0-9_.\-]{3,24}", username):
         return fail("Username must be 3–24 characters (letters, numbers, dot, dash, underscore).")
     if len(password) < 6:
@@ -350,8 +387,14 @@ def register_submit(
     with db() as conn:
         if conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
             return fail("That username is already taken.")
-        uid = conn.execute("INSERT INTO users (username, password_hash) VALUES (?,?)",
-                           (username, hash_password(password))).lastrowid
+        # Counted only once the form is valid, so typos don't burn the budget.
+        if not REGISTER_LIMIT.allow(ip):
+            return fail("Too many accounts from this address — try again later.", 429)
+        try:
+            uid = conn.execute("INSERT INTO users (username, password_hash) VALUES (?,?)",
+                               (username, hash_password(password))).lastrowid
+        except sqlite3.IntegrityError:  # lost a race with the same username
+            return fail("That username is already taken.")
     request.session.clear()
     request.session.update(uid=uid, username=username, is_admin=0,
                            csrf=secrets.token_urlsafe(32))
@@ -374,14 +417,35 @@ async def logout(request: Request):
 
 
 @app.get("/home", response_class=HTMLResponse)
-def home(request: Request):
+def home(request: Request, q: str = "", scope: str = "all", page: int = 1):
     user = session_user(request)
     if not user:
         return RedirectResponse("/login", status_code=303)
+    q = q.strip()[:80]
+    if scope not in ("all", "mine"):
+        scope = "all"
+    where, params = [], []
+    if q:
+        # Treat % and _ as plain characters — otherwise searching "50%" would
+        # match everything.
+        esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("(title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')")
+        params += [f"%{esc}%", f"%{esc}%"]
+    if scope == "mine":
+        where.append("user_id = ?")
+        params.append(user["id"])
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
     with db() as conn:
-        rows = conn.execute("SELECT * FROM reports ORDER BY id DESC LIMIT 60").fetchall()
+        total = conn.execute(f"SELECT COUNT(*) AS c FROM reports {clause}", params).fetchone()["c"]
+        pages = max(1, math.ceil(total / PER_PAGE))
+        page = min(max(1, page), pages)
+        rows = conn.execute(
+            f"SELECT * FROM reports {clause} ORDER BY id DESC LIMIT ? OFFSET ?",
+            (*params, PER_PAGE, (page - 1) * PER_PAGE),
+        ).fetchall()
         stats = get_stats(conn)
-    return render(request, "home.html", active="home", rows=rows, stats=stats)
+    return render(request, "home.html", active="home", rows=rows, stats=stats,
+                  filters={"q": q, "scope": scope}, page=page, pages=pages, total=total)
 
 
 # ------------------------------------------------------------------ report
@@ -400,7 +464,10 @@ _IMAGE_SLOTS = threading.BoundedSemaphore(2)
 
 
 def thumb_name(name: Optional[str], kind: str = "t") -> Optional[str]:
-    return name[:-4] + kind + ".jpg" if name else None
+    return Path(name).stem + kind + ".jpg" if name else None
+
+
+templates.env.filters["thumb"] = thumb_name
 
 
 def _write_jpeg(img: Image.Image, name: str, max_side: int, quality: int) -> None:
@@ -455,6 +522,9 @@ async def report_submit(request: Request):
     user = session_user(request)
     if not user:
         raise HTTPException(401, "Please sign in to submit a report.")
+    # Checked before the body is parsed, so a flood can't even reach the parser.
+    if not REPORT_LIMIT.allow(f"u{user['id']}"):
+        raise HTTPException(429, "You've sent a lot of reports in the last hour. Please try again later.")
 
     def fail(msg: str, code: int = 400):
         raise HTTPException(code, msg)
@@ -464,8 +534,6 @@ async def report_submit(request: Request):
         check_csrf(request, str(form.get("csrf") or ""))
         title = str(form.get("title") or "").strip()
         description = str(form.get("description") or "").strip()
-        if not REPORT_LIMIT.allow(f"u{user['id']}"):
-            fail("You've sent a lot of reports in the last hour. Please try again later.", 429)
         if not (3 <= len(title) <= 120):
             fail("Title must be 3–120 characters.")
         if not (3 <= len(description) <= 1000):
@@ -478,6 +546,11 @@ async def report_submit(request: Request):
                 raise ValueError
         except (TypeError, ValueError):
             fail("Drop a pin on the map first — the location is missing or invalid.")
+
+        with db() as conn:  # cheap first pass, before we spend time on the photo
+            if nearby_report(conn, lat, lon):
+                fail("Someone already reported a bin within 50 m of this spot — "
+                     "check the map before sending.", 409)
 
         image = form.get("image")
         if image is None or not getattr(image, "filename", ""):
@@ -494,6 +567,13 @@ async def report_submit(request: Request):
 
         try:
             with db() as conn:
+                # Re-check under a write lock: two people can pass the check
+                # above at the same time while their photos are being encoded.
+                conn.execute("BEGIN IMMEDIATE")
+                if nearby_report(conn, lat, lon):
+                    delete_image(img_name)
+                    fail("Someone already reported a bin within 50 m of this spot — "
+                         "check the map before sending.", 409)
                 conn.execute(
                     """INSERT INTO reports (user_id, username, title, description,
                            latitude, longitude, image) VALUES (?,?,?,?,?,?,?)""",
@@ -522,10 +602,12 @@ async def delete_report(request: Request, rid: int):
                 raise HTTPException(404, "Report not found.")
             if row["user_id"] != user["id"]:
                 raise HTTPException(403, "You can only delete your own reports.")
-            delete_image(row["image"])
             conn.execute("DELETE FROM reports WHERE id=?", (rid,))
     finally:
         await form.close()
+    # Only touch the files once the row is gone — if the DELETE above fails,
+    # the report must not be left with a missing photo.
+    delete_image(row["image"])
     return RedirectResponse("/home?ok=deleted", status_code=303)
 
 
@@ -561,7 +643,9 @@ def api_reports(request: Request):
         d = dict(r)
         d["mine"] = r["user_id"] == user["id"]
         out.append(d)
-    return JSONResponse({"ok": True, "reports": out})
+    # count+latest let the map skip a redraw when nothing changed
+    return JSONResponse({"ok": True, "count": len(out),
+                         "latest": out[0]["id"] if out else 0, "reports": out})
 
 
 # ----------------------------------------------------------------- uploads
@@ -572,7 +656,7 @@ _MEDIA = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 
 @app.get("/uploads/{name}")
-def uploaded_file(name: str):
+def uploaded_file(request: Request, name: str):
     m = _UPLOAD_RE.fullmatch(name)
     if not m:
         raise HTTPException(404, "Not found.")
@@ -594,8 +678,12 @@ def uploaded_file(name: str):
                             78 if kind == "t" else 75)
         except Exception:
             raise HTTPException(404, "Not found.")
-    return FileResponse(path, media_type=_MEDIA[name.rsplit(".", 1)[1]],
-                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    st = path.stat()
+    etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    headers = {"Cache-Control": "public, max-age=31536000, immutable", "ETag": etag}
+    if etag in [t.strip() for t in (request.headers.get("if-none-match") or "").split(",")]:
+        return Response(status_code=304, headers=headers)
+    return FileResponse(path, media_type=_MEDIA[name.rsplit(".", 1)[1]], headers=headers)
 
 
 @app.get("/healthz")
