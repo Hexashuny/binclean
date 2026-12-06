@@ -53,7 +53,7 @@
 
     const meta = document.createElement("div");
     meta.className = "popup-meta";
-    meta.textContent = `${r.pincode || "—"} · ${r.reporter_name || r.username} · ${relTime(r.created_at)}`;
+    meta.textContent = `${r.pincode || "—"} · ${r.reporter_name || "Citizen"} · ${relTime(r.created_at)}`;
     el.appendChild(meta);
 
     const actions = document.createElement("div");

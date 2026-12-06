@@ -16,6 +16,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -439,6 +440,8 @@ async def security_headers(request: Request, call_next):
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     resp.headers.setdefault("Permissions-Policy", "geolocation=(self)")
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=15552000")
     if request.url.path.startswith("/static/"):
         resp.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
     resp.headers.setdefault(
@@ -458,6 +461,16 @@ async def security_headers(request: Request, call_next):
 _USER_UNSET = object()
 
 
+def _pw_tag(password_hash: str) -> str:
+    """Fingerprint of the stored password hash, carried in the session.
+
+    Comparing it on every request means a password change (or the admin
+    re-seed on deploy, which re-hashes ADMIN_PASS) revokes every cookie
+    issued before it — a stolen session dies with the credential.
+    """
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
 def session_user(request: Request) -> Optional[dict]:
     """Signed-cookie identity, re-validated against the users table.
 
@@ -472,9 +485,15 @@ def session_user(request: Request) -> Optional[dict]:
     if uid:
         with db() as conn:
             row = conn.execute(
-                "SELECT id, username, is_admin, name FROM users WHERE id=?", (uid,)
+                "SELECT id, username, is_admin, name, password_hash FROM users WHERE id=?",
+                (uid,),
             ).fetchone()
         if row:
+            if not hmac.compare_digest(str(request.session.get("pwt", "")),
+                                       _pw_tag(row["password_hash"])):
+                request.session.clear()
+                request.state.user_cache = None
+                return None
             user = {"id": row["id"], "username": row["username"],
                     "is_admin": bool(row["is_admin"]),
                     "name": (row["name"] or "").strip() or row["username"]}
@@ -741,7 +760,7 @@ def login_submit(
     check_csrf(request, csrf)
     ip = request.client.host if request.client else "?"
     username = username.strip()
-    if not LOGIN_LIMIT.allow(f"{ip}|{username.lower()}"):
+    if not LOGIN_LIMIT.allow(f"{ip}|{username.lower()[:64]}"):
         return render(request, "login.html", status_code=429, next=safe_next(next) or "",
                       username_value=username,
                       error="Too many attempts. Please wait a few minutes and try again.")
@@ -756,6 +775,7 @@ def login_submit(
     request.session.clear()
     request.session.update(
         uid=row["id"], username=row["username"], is_admin=row["is_admin"],
+        pwt=_pw_tag(row["password_hash"]),
         csrf=secrets.token_urlsafe(32),
     )
     dest = safe_next(next) or ("/dashboard" if row["is_admin"] else "/home")
@@ -763,10 +783,10 @@ def login_submit(
 
 
 @app.get("/register", response_class=HTMLResponse)
-def register_page(request: Request):
+def register_page(request: Request, next: str = ""):
     if session_user(request):
         return RedirectResponse("/home", status_code=303)
-    return render(request, "register.html", error=None)
+    return render(request, "register.html", error=None, next_value=safe_next(next) or "")
 
 
 @app.post("/register", response_class=HTMLResponse)
@@ -777,15 +797,17 @@ def register_submit(
     password: str = Form(""),
     confirm: str = Form(""),
     csrf: str = Form(""),
+    next: str = Form(""),
 ):
     check_csrf(request, csrf)
     ip = request.client.host if request.client else "?"
     username = username.strip()
     name = " ".join(name.split())
+    next_value = safe_next(next) or ""
 
     def fail(msg: str, code: int = 400):
         return render(request, "register.html", status_code=code, error=msg,
-                      name_value=name, username_value=username)
+                      name_value=name, username_value=username, next_value=next_value)
 
     if not (1 <= len(name) <= 40) or re.search(r"[\x00-\x1f\x7f]", name):
         return fail("Please enter your name (1–40 characters).")
@@ -801,17 +823,18 @@ def register_submit(
         # Counted only once the form is valid, so typos don't burn the budget.
         if not REGISTER_LIMIT.allow(ip):
             return fail("Too many accounts created from this connection. Try again later.", 429)
+        pw_hash = hash_password(password)
         try:
             uid = conn.execute(
                 "INSERT INTO users (username, password_hash, name) VALUES (?,?,?)",
-                (username, hash_password(password), name),
+                (username, pw_hash, name),
             ).lastrowid
         except sqlite3.IntegrityError:  # lost a race with the same username
             return fail("That username is already taken.")
     request.session.clear()
     request.session.update(uid=uid, username=username, is_admin=0,
-                           csrf=secrets.token_urlsafe(32))
-    return RedirectResponse("/home?ok=registered", status_code=303)
+                           pwt=_pw_tag(pw_hash), csrf=secrets.token_urlsafe(32))
+    return RedirectResponse(next_value or "/home?ok=registered", status_code=303)
 
 
 @app.post("/logout")
@@ -830,7 +853,7 @@ async def logout(request: Request):
 
 
 # ------------------------------------------------------------------ feed
-def _feed_query(conn, user, q, status, scope, page, per_page):
+def _feed_query(conn, user, q, status, scope, page, per_page, order="newest"):
     where, args = [], []
     if status in ("reported", "cleaned"):
         where.append("r.status=?")
@@ -849,10 +872,11 @@ def _feed_query(conn, user, q, status, scope, page, per_page):
     total = conn.execute(f"SELECT COUNT(*) c FROM reports r {wc}", args).fetchone()["c"]
     pages = max(1, math.ceil(total / per_page))
     page = min(max(1, page), pages)
+    order_sql = "r.created_at ASC, r.id ASC" if order == "oldest" else "r.id DESC"
     rows = conn.execute(
-        f"SELECT r.*, COALESCE(NULLIF(trim(u.name),''), r.username) AS reporter_name "
+        f"SELECT r.*, COALESCE(NULLIF(trim(u.name),''), 'Citizen') AS reporter_name "
         f"FROM reports r LEFT JOIN users u ON u.id = r.user_id {wc} "
-        f"ORDER BY r.id DESC LIMIT ? OFFSET ?",
+        f"ORDER BY {order_sql} LIMIT ? OFFSET ?",
         [*args, per_page, (page - 1) * per_page],
     ).fetchall()
     return rows, total, page, pages
@@ -884,7 +908,7 @@ def report_detail(request: Request, rid: int):
     check_rid(rid)
     with db() as conn:
         r = conn.execute(
-            "SELECT r.*, COALESCE(NULLIF(trim(u.name),''), r.username) AS reporter_name "
+            "SELECT r.*, COALESCE(NULLIF(trim(u.name),''), 'Citizen') AS reporter_name "
             "FROM reports r LEFT JOIN users u ON u.id = r.user_id WHERE r.id=?",
             (rid,),
         ).fetchone()
@@ -1025,17 +1049,17 @@ def api_reports(request: Request):
     user = session_user(request)
     if not user:
         raise HTTPException(401, "Sign in first.")
+    # Only the fields the map and dashboard actually render. Notably NOT the
+    # reporter's login username, the full description or the user id.
     with db() as conn:
         rows = conn.execute(
-            "SELECT r.*, COALESCE(NULLIF(trim(u.name),''), r.username) AS reporter_name "
+            "SELECT r.id, r.title, r.status, r.latitude, r.longitude, r.pincode, "
+            "r.image, r.cleaned_image, r.created_at, r.captured_at, r.capture_source, "
+            "r.cleaned_by, "
+            "COALESCE(NULLIF(trim(u.name),''), 'Citizen') AS reporter_name "
             "FROM reports r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.id DESC"
         ).fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["mine"] = r["user_id"] == user["id"]
-        d["created_iso"] = (r["created_at"] or "").replace(" ", "T") + "Z"
-        out.append(d)
+    out = [dict(r) for r in rows]
     # count/latest/cleaned let the map skip a redraw when nothing changed
     return JSONResponse({
         "ok": True,
@@ -1064,8 +1088,10 @@ def dashboard(request: Request, q: str = "", status: str = "all", page: int = 1)
     if not user["is_admin"]:
         return RedirectResponse("/home", status_code=303)
     with db() as conn:
+        # The open view is a work queue: oldest waiting first.
         rows, total, page, pages = _feed_query(
-            conn, user, q.strip(), status, "all", page, ADMIN_PAGE_SIZE
+            conn, user, q.strip(), status, "all", page, ADMIN_PAGE_SIZE,
+            "oldest" if status == "reported" else "newest",
         )
         stats = get_stats(conn)
     return render(request, "dashboard.html", active="dashboard", rows=rows, stats=stats,
@@ -1326,12 +1352,24 @@ def landing_head():
 def healthz():
     with db() as conn:
         total = conn.execute("SELECT COUNT(*) c FROM reports").fetchone()["c"]
+    try:
+        free_mb = shutil.disk_usage(UPLOAD_DIR).free // (1024 * 1024)
+    except OSError:
+        free_mb = None
+    try:
+        db_mb = round(os.path.getsize(DB_PATH) / (1024 * 1024), 1)
+    except OSError:
+        db_mb = None
     return {
         "status": "ok",
         "service": "binclean",
         "version": APP_VERSION,
         "reports": total,
         "uptime_s": int(time.time() - STARTED_AT),
+        # The two things that actually take a small box down quietly: the disk
+        # filling (uploads + backups live on it) and the database growing.
+        "disk_free_mb": free_mb,
+        "db_mb": db_mb,
     }
 
 

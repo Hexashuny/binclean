@@ -20,6 +20,7 @@
 
     <form method="post" action="/register" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if next_value %}<input type="hidden" name="next" value="{{ next_value }}">{% endif %}
       <label class="field">
         <span class="label">Your name</span>
         <input class="input" name="name" autocomplete="name" required autofocus
@@ -55,7 +56,7 @@
       </button>
     </form>
 
-    <p class="auth-alt">Already have an account? <a href="/login">Sign in</a></p>
+    <p class="auth-alt">Already have an account? <a href="/login{% if next_value %}?next={{ next_value|urlencode }}{% endif %}">Sign in</a></p>
   </section>
 
   <aside class="auth-aside" aria-hidden="true">

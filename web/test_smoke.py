@@ -6,7 +6,9 @@ Reverse-geocoding is stubbed out so the suite needs no network.
 import io
 import os
 import re
+import sqlite3
 import tempfile
+import urllib.parse
 
 _TMP = tempfile.mkdtemp(prefix="binclean-test-")
 os.environ["BINCLEAN_DB"] = os.path.join(_TMP, "test.db")
@@ -60,7 +62,10 @@ def submit(c, tok, title, desc, lat, lon, extra=None, image=JPEG):
 # anonymous ------------------------------------------------------------
 check("Photo it. Pin it. Report it." in client.get("/").text or "Dirty bin?" in client.get("/").text,
       "landing renders")
-check(client.get("/healthz").json()["status"] == "ok", "healthz")
+hz = client.get("/healthz").json()
+check(hz["status"] == "ok", "healthz")
+check(isinstance(hz.get("disk_free_mb"), int) and hz.get("db_mb") is not None,
+      "healthz reports disk and database size")
 res = client.get("/home")
 check(res.status_code == 303 and res.headers["location"].startswith("/login?next="),
       "home requires login (with next)")
@@ -105,6 +110,8 @@ rid, img = r0["id"], r0["image"]
 check(img.endswith(".jpg") and len(img) == 36, "upload stored as a single jpeg")
 check(r0["pincode"] == "560064" and r0["reporter_name"] == "Priya Sharma",
       "pincode resolved and report shows the display name")
+check(not any(k in r0 for k in ("username", "user_id", "description", "mine")),
+      "map api carries only the fields it renders (no login usernames)")
 check(client.get(f"/uploads/{img}").status_code == 200, "photo served")
 check(client.get(f"/uploads/{img[:-4]}t.jpg").status_code == 200, "thumbnail served")
 check(client.get("/uploads/..%2f..%2fetc%2fpasswd").status_code == 404, "upload path traversal blocked")
@@ -172,6 +179,10 @@ res = admin.post(f"/admin/reports/{rid}/reopen", data={"csrf": atok})
 check(res.status_code == 303 and "ok=reopened" in res.headers["location"], "admin reopens the report")
 check([r for r in admin.get("/api/reports").json()["reports"] if r["id"] == rid][0]["status"] == "reported",
       "reopened report is open again")
+open_ids = [r["id"] for r in admin.get("/api/reports").json()["reports"] if r["status"] == "reported"]
+seen = list(dict.fromkeys(int(x) for x in re.findall(r"/reports/(\d+)", admin.get("/dashboard?status=reported").text)))
+seen = [i for i in seen if i in open_ids]
+check(seen == sorted(open_ids), "dashboard open view lists the oldest report first")
 
 res = admin.get("/dashboard/export.csv")
 check(res.status_code == 200 and "text/csv" in res.headers["content-type"]
@@ -223,6 +234,9 @@ etag = res.headers.get("etag", "")
 check(bool(etag), "uploads carry an ETag")
 check(client.get(f"/uploads/{img}", headers={"If-None-Match": etag}).status_code == 304, "matching ETag gets a 304")
 check("max-age" in client.get("/static/css/app.css").headers.get("cache-control", ""), "static files are cacheable")
+hsts = client.get("/", headers={"X-Forwarded-Proto": "https"}).headers
+check("strict-transport-security" in hsts, "HSTS set when the request arrives over HTTPS")
+check("strict-transport-security" not in client.get("/").headers, "no HSTS over plain HTTP")
 
 # logout + login -------------------------------------------------------
 tok = csrf_of("/home")
@@ -234,6 +248,8 @@ check(res.status_code == 303 and "ok=loggedout" in res.headers["location"], "log
 tok = csrf_of("/login")
 res = client.post("/login", data={"csrf": tok, "username": "priya", "password": "wrong"})
 check(res.status_code == 401 and 'value="priya"' in res.text, "wrong password rejected, username kept")
+res = client.post("/login", data={"csrf": tok, "username": "x" * 5000, "password": "wrong"})
+check(res.status_code == 401, "a 5000-char username is rejected without a crash")
 tok = csrf_of("/login?next=%2Fmap")
 res = client.post("/login", data={"csrf": tok, "username": "priya", "password": "secret1", "next": "/map"})
 check(res.status_code == 303 and res.headers["location"] == "/map", "login honours next")
@@ -246,6 +262,23 @@ check(res.status_code == 303 and res.headers["location"] == "/home", "off-site n
 # high-latitude duplicate box (unit check) -----------------------------
 with app_module.db() as conn:
     check(app_module.haversine(85.0, 10.0, 85.0, 10.0031) < 50, "haversine sanity at high latitude")
+
+# scanning flow: login/register keep the report target ------------------
+c2 = TestClient(app_module.app, follow_redirects=False)
+res = c2.get("/login?next=%2Freport%3Flat%3D12.97")
+check("/register?next=/report%3Flat%3D12.97" in res.text,
+      "login page offers register with the scanned report target")
+t2 = csrf_of("/register?next=%2Freport", c2)
+res = c2.post("/register", data={"csrf": t2, "name": "New Citizen", "username": "newbie",
+                                 "password": "secret1", "confirm": "secret1",
+                                 "next": "/report?lat=12.97&lng=77.59&title=Bin 7"})
+check(res.status_code == 303
+      and urllib.parse.unquote(res.headers["location"]) == "/report?lat=12.97&lng=77.59&title=Bin 7",
+      "register continues to the scanned report")
+with sqlite3.connect(app_module.DB_PATH) as c3:
+    c3.execute("UPDATE users SET password_hash=? WHERE username='newbie'",
+               (app_module.hash_password("second-secret1"),))
+check(c2.get("/home").status_code == 303, "changing the password signs old sessions out")
 
 # register rate limit (patched small so the test stays quick) ----------
 app_module.REGISTER_LIMIT = app_module.Sliding(2, 3600)

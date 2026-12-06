@@ -126,6 +126,8 @@
     try {
       const data = await api("/api/reports");
       const open = data.reports.filter((r) => r.status === "reported");
+      // Work the queue oldest-first, same as the dashboard's open view.
+      open.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
       stopList.innerHTML = "";
       items.clear();
       selected.clear();

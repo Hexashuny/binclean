@@ -33,6 +33,9 @@ so reports aren't just hearsay.
 - **Report a bin** — title, details, a photo (JPG/PNG/WebP, 10 MB max) and a
   location. Tap the map to drop a pin, drag to fine-tune it, or hit *Locate* to
   use your GPS position. The pincode fills itself in from the coordinates.
+  A bin's QR poster can carry its own spot (`/report?lat=…&lng=…&title=…`), so
+  scanning it opens the form already pinned — and the target survives signing
+  in or creating an account first.
 - **Detail pages** — every report has its own page: full photo (click to
   enlarge), the note, coordinates, pincode, reporter, "Show on map" jump and a
   Google Maps link. Cleaned reports show the before/after proof right there.
@@ -131,14 +134,16 @@ pip install -r requirements-dev.txt
 python3 test_smoke.py
 ```
 
-74 checks against the real app: the landing page, auth flow (including the
+83 checks against the real app: the landing page, auth flow (including the
 login redirect and logout-as-POST), report submission with a real multipart
 upload, the image pipeline (fake images rejected, thumbnails generated and
 cleaned up on delete), feed search/filters/pagination, the duplicate guard,
 cleaned-then-reported-again, capture provenance, admin clean/reopen with proof
 photos, CSV export, the route planner, caching headers, rate limits, CSRF, the
-ownership checks on delete, and the upgrade path (an old pre-release database
-gains the new columns on boot). CI runs the same suite on every push
+ownership checks on delete, session revocation on password change, the
+scan-to-report redirect through login and registration, the oldest-first
+cleanup queue, and the upgrade path (an old pre-release database gains the
+new columns on boot). CI runs the same suite on every push
 ([workflow](.github/workflows/tests.yml)).
 
 ## Android app
@@ -178,7 +183,7 @@ and keeps the newest seven, so it can go straight into cron:
 
 - Email or in-app notification when your report gets cleaned.
 - Sinhala and Tamil translations for the reporting flow.
-- Bin registry with QR codes that pre-fill the location, instead of free pins.
+- Bin registry: generate a printable QR poster per bin and keep a per-bin history.
 - Photo retake request from the crew when a report is too blurry to act on.
 - Dockerfile + docker-compose for one-command self-hosting.
 

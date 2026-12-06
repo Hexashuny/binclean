@@ -94,7 +94,7 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         // Identify the app in HTTP requests (tile providers' usage policies expect it)
         s.setUserAgentString(s.getUserAgentString() + " BinCleanApp/1.1");
 

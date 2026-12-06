@@ -39,7 +39,7 @@
       </button>
     </form>
 
-    <p class="auth-alt">New here? <a href="/register">Create an account</a></p>
+    <p class="auth-alt">New here? <a href="/register{% if next %}?next={{ next|urlencode }}{% endif %}">Create an account</a></p>
   </section>
 
   <aside class="auth-aside" aria-hidden="true">

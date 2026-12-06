@@ -68,6 +68,24 @@
 
   map.on("click", (e) => setPin(e.latlng.lat, e.latlng.lng, false));
 
+  /* Bin QR codes carry the spot: /report?lat=..&lng=..&title=..
+     Scanning a bin's poster should not leave the citizen waiting on GPS or
+     dragging a pin — the form opens already pointed at the right bin. */
+  (function prefillFromQr() {
+    const qp = new URLSearchParams(location.search);
+    const lat = Number(qp.get("lat")), lng = Number(qp.get("lng"));
+    const okCoord = Number.isFinite(lat) && Number.isFinite(lng)
+      && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0);
+    if (!okCoord) return;
+    setPin(lat, lng, false);
+    pinSource = "qr";
+    locTitle.textContent = "Location from the bin QR";
+    locDetail.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)} — drag the pin if it's off`;
+    const title = (qp.get("title") || "").trim().slice(0, 120);
+    const titleEl = $("#title");
+    if (title && titleEl && !titleEl.value) titleEl.value = title;
+  })();
+
   /* Android app bridge: the built-in geotagged camera reports the capture
      coordinates here right after handing the stamped photo to the file input. */
   function nativeCapture(lat, lon, iso, acc) {
@@ -106,9 +124,10 @@
       gpsError(null);
       return;
     }
-    // An automatic page-load fix must never overwrite the camera-stamped pin;
-    // only an explicit "Locate" tap may replace it.
-    if (automatic && pinSource === "camera") return;
+    // An automatic page-load fix must never overwrite a pin that already has a
+    // known, better provenance (camera stamp or the bin's own QR); only an
+    // explicit "Locate" tap may replace them.
+    if (automatic && (pinSource === "camera" || pinSource === "qr")) return;
     locStatus.className = "loc-status";
     locTitle.textContent = "Detecting your location…";
     locDetail.textContent = "This can take a few seconds with GPS.";
