@@ -2,6 +2,8 @@
 {% block title %}Live map — BinClean{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/vendor/leaflet/MarkerCluster.css">
+<link rel="stylesheet" href="/static/vendor/leaflet/MarkerCluster.Default.css">
 {% endblock %}
 {% block mainclass %}map-main{% endblock %}
 {% block footer %}{% endblock %}
@@ -19,6 +21,11 @@
         <strong>Live map</strong>
         <span class="muted" id="mapCount">Loading…</span>
       </div>
+      <div class="filter-chips" role="group" aria-label="Filter reports">
+        <button class="chip is-active" data-filter="all" type="button" aria-pressed="true">All</button>
+        <button class="chip" data-filter="reported" type="button" aria-pressed="false"><span class="dot dot-open"></span> Open</button>
+        <button class="chip" data-filter="cleaned" type="button" aria-pressed="false"><span class="dot dot-cleaned"></span> Cleaned</button>
+      </div>
       <button class="iconbtn" id="locateBtn" type="button" aria-label="Show my location" title="My location">
         <svg class="icon"><use href="#i-crosshair"/></svg>
       </button>
@@ -32,11 +39,13 @@
 
   <div class="map-legend glass">
     <span><span class="dot dot-open"></span> Open report</span>
+    <span><span class="dot dot-cleaned"></span> Cleaned</span>
     <span><span class="dot dot-me"></span> You are here</span>
   </div>
 </div>
 {% endblock %}
 {% block scripts %}
 <script src="/static/vendor/leaflet/leaflet.js" defer></script>
-<script src="/static/js/map.js" defer></script>
+<script src="/static/vendor/leaflet/leaflet.markercluster.js" defer></script>
+<script src="/static/js/map.js?v={{ asset_v }}" defer></script>
 {% endblock %}

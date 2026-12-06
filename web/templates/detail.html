@@ -6,8 +6,10 @@
     <a class="back-link" href="/home">← All reports</a>
     <h1>{{ r.title }}</h1>
     <p class="muted">
-      <span class="status-pill is-open"><span class="pulse-dot"></span> Open</span>
-      Report #{{ r.id }} · by {{ r.username }} · {{ r.created_at|timeago }}
+      <span class="status-pill {{ 'is-cleaned' if r.status == 'cleaned' else 'is-open' }}">
+        {% if r.status == 'cleaned' %}<svg class="icon"><use href="#i-check"/></svg> Cleaned{% else %}<span class="pulse-dot"></span> Open{% endif %}
+      </span>
+      Report #{{ r.id }} · by {{ r.reporter_name }} · {{ r.created_at|timeago }} · {{ r.pincode or '—' }}
     </p>
   </div>
   <div class="page-head-actions">
@@ -33,14 +35,48 @@
     <p class="detail-desc">{{ r.description }}</p>
     <p class="muted detail-coords">
       <svg class="icon"><use href="#i-pin"/></svg>
-      Pinned at {{ '%.5f'|format(r.latitude) }}, {{ '%.5f'|format(r.longitude) }}
+      Pinned at {{ '%.5f'|format(r.latitude) }}, {{ '%.5f'|format(r.longitude) }} · {{ r.pincode or 'pincode unknown' }}
     </p>
+    {% if r.capture_source %}
+    <p class="muted detail-coords">
+      <svg class="icon"><use href="#i-camera"/></svg>
+      Photo: {{ 'in-app camera (stamped)' if r.capture_source == 'camera' else 'gallery upload' }}{% if r.captured_at %} · captured {{ r.captured_at }}{% endif %}
+    </p>
+    {% endif %}
 
-    {% if r.user_id == user.id %}
+    {% if r.status == 'cleaned' and r.cleaned_image %}
+    <div class="cleanup-proof">
+      <div class="proof-head">
+        <span><svg class="icon"><use href="#i-check"/></svg> Cleaned{% if r.cleaned_by %} by {{ r.cleaned_by }}{% endif %}</span>
+        <span class="muted">{{ r.cleaned_at|timeago }}</span>
+      </div>
+      {% if r.image %}
+      <div class="ba" data-ba>
+        <img class="ba-after" src="/uploads/{{ r.cleaned_image|thumb }}" alt="After cleanup">
+        <div class="ba-clip"><img src="/uploads/{{ r.image|thumb }}" alt="Before cleanup"></div>
+        <input class="ba-range" type="range" min="0" max="100" value="52" aria-label="Before and after comparison">
+        <span class="ba-label ba-label-before">Before</span>
+        <span class="ba-label ba-label-after">After</span>
+      </div>
+      {% else %}
+      <div class="ba ba-single"><img src="/uploads/{{ r.cleaned_image|thumb }}" alt="After cleanup"></div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if user.is_admin or r.user_id == user.id %}
     <div class="report-actions">
+      {% if user.is_admin and r.status == 'reported' %}
+      <button class="btn btn-success" type="button"
+              data-clean-open data-id="{{ r.id }}" data-title="{{ r.title }}"
+              {% if r.image %}data-img="/uploads/{{ r.image|thumb }}"{% endif %}>
+        <svg class="icon"><use href="#i-check"/></svg> Mark cleaned
+      </button>
+      {% endif %}
       <form method="post" action="/reports/{{ r.id }}/delete"
             data-confirm="Delete report #{{ r.id }}? This cannot be undone.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="/home">
         <button class="btn btn-sm btn-danger-ghost" type="submit">
           <svg class="icon"><use href="#i-trash"/></svg> Delete report
         </button>
@@ -49,4 +85,33 @@
     {% endif %}
   </div>
 </div>
+
+{% if user.is_admin %}
+<dialog class="modal" id="cleanDialog" aria-labelledby="cleanTitle">
+  <form class="modal-card" method="post" id="cleanForm" action="#" enctype="multipart/form-data">
+    <div class="modal-head">
+      <h2 id="cleanTitle">Mark cleaned</h2>
+      <button class="iconbtn" type="button" data-close-dialog aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <p class="muted" id="cleanFor">Report</p>
+    <img class="clean-before" id="cleanBefore" alt="Before photo" hidden>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="next" value="/reports/{{ r.id }}">
+    <label class="field">
+      <span class="label">After photo (proof)</span>
+      <input class="input" type="file" name="cleaned_image" accept="image/*" capture="environment" required>
+      <span class="hint">Required — snap the bin after cleaning.</span>
+    </label>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" type="button" data-close-dialog>Cancel</button>
+      <button class="btn btn-success" type="submit"><svg class="icon"><use href="#i-check"/></svg> Mark cleaned</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if user.is_admin %}<script src="/static/js/dashboard.js?v={{ asset_v }}" defer></script>{% endif %}
 {% endblock %}

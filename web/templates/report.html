@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1>Report a bin</h1>
-    <p class="muted">One photo, one pin — that's all it takes.</p>
+    <p class="muted">One photo, one pin — the crew handles the rest.</p>
   </div>
   <a class="btn btn-ghost" href="/home">← Back to reports</a>
 </div>
@@ -32,7 +32,8 @@
       <span class="label">Photo of the bin</span>
       <div class="dropzone" id="dropzone" role="button" tabindex="0"
            aria-label="Add a photo of the bin">
-        <input type="file" id="fileInput" name="image" accept="image/jpeg,image/png,image/webp" hidden>
+        <input type="file" id="fileInput" name="image" accept="image/jpeg,image/png,image/webp"
+               capture="environment" hidden>
         <div class="dz-empty" id="dzEmpty">
           <span class="dz-icon"><svg class="icon"><use href="#i-camera"/></svg></span>
           <strong>Take or choose a photo</strong>
@@ -56,6 +57,7 @@
           </div>
         </div>
       </div>
+      <span class="hint">In the app, “Take photo” stamps the date, time and GPS location on the photo — gallery photos are not stamped.</span>
     </div>
 
     <div class="field">
@@ -63,8 +65,8 @@
       <div class="loc-status" id="locStatus" role="status" aria-live="polite">
         <span class="loc-icon" id="locIcon"><svg class="icon"><use href="#i-crosshair"/></svg></span>
         <div class="loc-text">
-          <strong id="locTitle">No pin yet</strong>
-          <span class="muted" id="locDetail">Tap the map to drop a pin — or use Locate.</span>
+          <strong id="locTitle">Locating you…</strong>
+          <span class="muted" id="locDetail">GPS is automatic when available — or tap the map to drop a pin.</span>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" id="locateBtn">
           <svg class="icon"><use href="#i-crosshair"/></svg> Locate
@@ -72,12 +74,15 @@
       </div>
       <input type="hidden" name="latitude" id="lat">
       <input type="hidden" name="longitude" id="lon">
+      <input type="hidden" name="captured_at" id="capturedAt">
+      <input type="hidden" name="capture_source" id="captureSource">
     </div>
 
     <button class="btn btn-primary btn-lg btn-block" id="submitBtn" type="submit">
       <svg class="icon"><use href="#i-upload"/></svg> Submit report
     </button>
-    <p class="hint center">Your report appears on the live map the moment you send it.</p>
+    <div class="progress" id="progress" hidden><div class="progress-bar" id="progressBar"></div></div>
+    <p class="hint center">Your report appears on the live map and the admin dashboard instantly.</p>
   </form>
 
   <aside class="report-side">
@@ -90,7 +95,7 @@
       <p class="muted map-coords" id="mapCoords">No pin yet — use GPS or tap the map.</p>
     </div>
     <div class="card card-pad tips-card">
-      <h2>Good reports get seen faster</h2>
+      <h2>Good reports get cleaned faster</h2>
       <ul class="tips">
         <li><svg class="icon"><use href="#i-check"/></svg> Shoot the bin from 1–2 m away</li>
         <li><svg class="icon"><use href="#i-check"/></svg> Mention a landmark (gates, shops, blocks)</li>
@@ -99,8 +104,19 @@
     </div>
   </aside>
 </div>
+
+<div class="card card-pad success-panel" id="successPanel" hidden>
+  <span class="success-icon"><svg class="icon"><use href="#i-check"/></svg></span>
+  <h2>Report sent — thank you!</h2>
+  <p class="muted">The cleanup crew has been notified. Watch the progress on the live map.</p>
+  <div class="success-actions">
+    <a class="btn btn-primary" id="viewOnMapBtn" href="/map"><svg class="icon"><use href="#i-map"/></svg> View on map</a>
+    <a class="btn btn-ghost" href="/report">Report another bin</a>
+    <a class="btn btn-ghost" href="/home">Back to reports</a>
+  </div>
+</div>
 {% endblock %}
 {% block scripts %}
 <script src="/static/vendor/leaflet/leaflet.js" defer></script>
-<script src="/static/js/report.js" defer></script>
+<script src="/static/js/report.js?v={{ asset_v }}" defer></script>
 {% endblock %}

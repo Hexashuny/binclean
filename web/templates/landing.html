@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}BinClean — Photo it. Pin it. Report it.{% endblock %}
+{% block title %}BinClean — Scan. Report. Clean.{% endblock %}
 {% block bodyclass %}landing{% endblock %}
 {% block mainclass %}{% endblock %}
 {% block content %}
@@ -8,11 +8,11 @@
   <div class="hero-bg" aria-hidden="true"></div>
   <div class="container hero-inner">
     <div class="hero-copy">
-      <span class="eyebrow"><svg class="icon"><use href="#i-leaf"/></svg> Sir MVIT · Smart Waste Reporting</span>
-      <h1>Dirty bin?<br><span class="text-grad">Photo it. Pin it. Report it.</span></h1>
+      <span class="eyebrow"><svg class="icon"><use href="#i-leaf"/></svg> Sir MVIT · Smart QR Waste Management</span>
+      <h1>Dirty bin?<br><span class="text-grad">Scan. Report. Clean.</span></h1>
       <p class="hero-sub">
-        Found an overflowing bin? Snap a photo, drop a pin where you saw it and send it in —
-        the whole thing takes under a minute. Every report lands on the shared live map.
+        Every bin carries a QR code. Scan it, snap a photo and drop a pin — on HTTPS the pin
+        fills itself in. Live tracking and photo proof of every cleanup included.
       </p>
       <div class="hero-ctas">
         <a class="btn btn-primary btn-lg" href="/report">
@@ -24,22 +24,22 @@
       </div>
       <ul class="hero-trust">
         <li><svg class="icon"><use href="#i-camera"/></svg> Photo proof</li>
-        <li><svg class="icon"><use href="#i-pin"/></svg> Precise map pins</li>
-        <li><svg class="icon"><use href="#i-shield"/></svg> Accountable by design</li>
+        <li><svg class="icon"><use href="#i-route"/></svg> Smart cleanup routes</li>
+        <li><svg class="icon"><use href="#i-shield"/></svg> Verified community</li>
       </ul>
     </div>
     <div class="hero-visual">
       <figure class="poster-card">
-        <img src="/static/img/flyer.png" alt="BinClean flyer — report an overflowing bin" loading="eager">
-        <figcaption>Poster concept — scan the QR below to try it</figcaption>
+        <img src="/static/img/flyer.png" alt="BinClean flyer — scan the QR code to report a bin" loading="eager">
+        <figcaption>Poster concept — scan the live QR below to try it</figcaption>
       </figure>
       <div class="float-chip chip-open">
         <span class="dot dot-open" aria-hidden="true"></span>
-        <div><strong>{{ stats.total }}</strong><span>report{{ 's' if stats.total != 1 }} so far</span></div>
+        <div><strong>{{ stats.open }}</strong><span>open report{{ 's' if stats.open != 1 }}</span></div>
       </div>
       <div class="float-chip chip-cleaned">
-        <span class="dot dot-me" aria-hidden="true"></span>
-        <div><strong>1 min</strong><span>to file a report</span></div>
+        <span class="dot dot-cleaned" aria-hidden="true"></span>
+        <div><strong>{{ stats.cleaned }}</strong><span>bin{{ 's' if stats.cleaned != 1 }} cleaned</span></div>
       </div>
     </div>
   </div>
@@ -49,27 +49,27 @@
   <div class="container">
     <div class="section-head">
       <span class="eyebrow">How it works</span>
-      <h2>Three steps, one minute</h2>
-      <p>No app installs. No phone calls.</p>
+      <h2>From dirty to done in three steps</h2>
+      <p>No app installs. No phone calls. Just a scan.</p>
     </div>
     <div class="grid-3">
       <article class="step-card">
         <span class="step-num">01</span>
-        <span class="step-icon"><svg class="icon"><use href="#i-user"/></svg></span>
-        <h3>Create an account</h3>
-        <p>A username and a password — that's it. Every report is tied to a real account, so nothing gets lost.</p>
+        <span class="step-icon"><svg class="icon"><use href="#i-pin"/></svg></span>
+        <h3>Scan the QR</h3>
+        <p>Every registered bin has a BinClean QR poster. Scan it and the reporting portal opens instantly.</p>
       </article>
       <article class="step-card">
         <span class="step-num">02</span>
         <span class="step-icon"><svg class="icon"><use href="#i-camera"/></svg></span>
-        <h3>Snap &amp; pin</h3>
-        <p>Photograph the bin, add a short note and drop a pin on the map — your GPS fills it in automatically on HTTPS.</p>
+        <h3>Snap &amp; send</h3>
+        <p>Take a photo, add a short note, and drop a pin on the map (GPS fills it in automatically on HTTPS) — under 30 seconds.</p>
       </article>
       <article class="step-card">
         <span class="step-num">03</span>
-        <span class="step-icon"><svg class="icon"><use href="#i-map"/></svg></span>
-        <h3>Follow the live map</h3>
-        <p>Every report appears on the shared map straight away. Anyone can see what's open and where.</p>
+        <span class="step-icon"><svg class="icon"><use href="#i-check"/></svg></span>
+        <h3>Track the cleanup</h3>
+        <p>The crew plans the shortest route, cleans the bin, and uploads an after photo as proof.</p>
       </article>
     </div>
   </div>
@@ -83,15 +83,15 @@
     </div>
     <div class="stat">
       <strong class="text-gradient">{{ stats.open }}</strong>
-      <span>On the live map</span>
+      <span>Awaiting cleanup</span>
     </div>
     <div class="stat">
-      <strong>100%</strong>
-      <span>Photo-backed</span>
+      <strong>{{ stats.cleaned }}</strong>
+      <span>Bins cleaned</span>
     </div>
     <div class="stat">
-      <strong>&lt; 1 min</strong>
-      <span>To file a report</span>
+      <strong>{% if stats.avg_hours %}{{ '%.1f'|format(stats.avg_hours) }}h{% else %}—{% endif %}</strong>
+      <span>Avg. cleanup time</span>
     </div>
   </div>
 </section>
@@ -100,39 +100,96 @@
   <div class="container">
     <div class="section-head">
       <span class="eyebrow">Why BinClean</span>
-      <h2>Reports with receipts</h2>
-      <p>Every report carries a photo, a location and a timestamp.</p>
+      <h2>A cleaner neighbourhood, measured</h2>
+      <p>Every report is tracked, every cleanup is proven.</p>
     </div>
     <div class="grid-3 features-grid">
       <article class="feature-card">
-        <span class="feature-icon"><svg class="icon"><use href="#i-camera"/></svg></span>
-        <h3>Photo-first reports</h3>
-        <p>A report without a photo isn't accepted. What's on the map is what's on the street.</p>
+        <span class="feature-icon"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+        <h3>Odour-free, sanitised bins</h3>
+        <p>Deep pressure washing with eco-friendly products removes bacteria, maggots and odour.</p>
       </article>
       <article class="feature-card">
-        <span class="feature-icon"><svg class="icon"><use href="#i-map"/></svg></span>
-        <h3>Live shared map</h3>
-        <p>Every report is pinned where it happened and visible to everyone — no black holes.</p>
+        <span class="feature-icon"><svg class="icon"><use href="#i-image"/></svg></span>
+        <h3>Before &amp; after proof</h3>
+        <p>Each cleanup ends with an after photo attached to the original report. Full transparency.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-icon"><svg class="icon"><use href="#i-route"/></svg></span>
+        <h3>Smart collection routes</h3>
+        <p>A built-in route planner orders every open report into the shortest possible cleanup loop.</p>
       </article>
       <article class="feature-card">
         <span class="feature-icon"><svg class="icon"><use href="#i-pin"/></svg></span>
-        <h3>Pinpoint accuracy</h3>
-        <p>Tap the map, drag the pin, or let GPS place it for you. Open the pin in Google Maps in one tap.</p>
+        <h3>Precise GPS location</h3>
+        <p>Reports are pinned exactly where the bin is — pincode resolved automatically.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-icon"><svg class="icon"><use href="#i-clock"/></svg></span>
+        <h3>30-second reporting</h3>
+        <p>Scan, snap, submit. The whole flow is built for one hand on a busy street.</p>
       </article>
       <article class="feature-card">
         <span class="feature-icon"><svg class="icon"><use href="#i-shield"/></svg></span>
         <h3>Accountable by design</h3>
-        <p>Every report is tied to an account and a timestamp. You can manage your own reports any time.</p>
+        <p>Every report and cleanup is tied to an account and timestamp — no black holes.</p>
       </article>
     </div>
   </div>
 </section>
 
+<section class="section" id="cleanups">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">Recent cleanups</span>
+      <h2>Proof, not promises</h2>
+      <p>Drag the slider to see before and after.</p>
+    </div>
+    {% if not recent_clean %}
+    <p class="muted center">No cleanups yet — finished jobs will appear here with before/after proof.</p>
+    {% endif %}
+    <div class="grid-3">
+      {% for r in recent_clean %}
+      <article class="cleanup-card">
+        {% if r.image %}
+        <div class="ba" data-ba>
+          <img class="ba-after" src="/uploads/{{ r.cleaned_image|thumb }}" alt="After cleanup" loading="lazy">
+          <div class="ba-clip"><img src="/uploads/{{ r.image|thumb }}" alt="Before cleanup" loading="lazy"></div>
+          <input class="ba-range" type="range" min="0" max="100" value="52" aria-label="Before and after comparison">
+          <span class="ba-label ba-label-before">Before</span>
+          <span class="ba-label ba-label-after">After</span>
+        </div>
+        {% else %}
+        <div class="ba ba-single"><img src="/uploads/{{ r.cleaned_image|thumb }}" alt="After cleanup" loading="lazy"></div>
+        {% endif %}
+        <div class="cleanup-meta">
+          <h3>{{ r.title }}</h3>
+          <p><svg class="icon"><use href="#i-pin"/></svg> {{ r.pincode or '—' }} · cleaned {{ r.cleaned_at|timeago }}</p>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+{% if pincodes %}
+<section class="section section-slim">
+  <div class="container">
+    <div class="pincode-band">
+      <span class="muted">Covering</span>
+      {% for p in pincodes %}
+      <span class="chip chip-static"><svg class="icon"><use href="#i-pin"/></svg> {{ p.pincode }}</span>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
 <section class="cta-band">
   <div class="container cta-inner">
     <div class="cta-copy">
-      <h2>Spotted an overflowing bin?<br>Don't walk past it.</h2>
-      <p>One photo and one pin — under a minute. Then watch it show up on the live map.</p>
+      <h2>Your bin has a QR.<br>Use it.</h2>
+      <p>Found an overflowing bin? Reporting takes less than 30 seconds — and you'll see exactly when it's cleaned.</p>
       <div class="hero-ctas">
         <a class="btn btn-primary btn-lg" href="/report">Report a bin <svg class="icon"><use href="#i-arrow"/></svg></a>
         <a class="btn btn-ghost btn-lg" href="/register">Create account</a>

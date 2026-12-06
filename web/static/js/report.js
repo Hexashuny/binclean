@@ -1,11 +1,31 @@
-/* Report form — pin picker, GPS assist, photo preview. */
+/* Report form — GPS, map pin, photo compression, XHR progress. */
 (() => {
   "use strict";
-  const { $, toast } = window.BC;
-  const form = $("#reportForm");
-  if (!form) return;
+  const { $, toast, csrf } = window.BC;
+  if (!$("#reportForm")) return;
 
-  const map = L.map("pickMap").setView([12.9716, 77.5946], 13);
+  const latEl = $("#lat"), lonEl = $("#lon");
+  const locStatus = $("#locStatus"), locTitle = $("#locTitle"), locDetail = $("#locDetail");
+  const mapCoords = $("#mapCoords");
+  const fileInput = $("#fileInput"), dzPreview = $("#dzPreview"), dzEmpty = $("#dzEmpty");
+  const previewImg = $("#previewImg"), fileMeta = $("#fileMeta");
+  const form = $("#reportForm"), submitBtn = $("#submitBtn"), submitHtml = submitBtn.innerHTML;
+  const progress = $("#progress"), progressBar = $("#progressBar");
+  const successPanel = $("#successPanel");
+
+  let selectedFile = null;
+  let marker = null;
+  let hasPin = false;
+  let pinEpoch = 0; // bumps whenever any pin is placed; stale GPS fixes compare against it
+  let pinSource = null; // "camera" | "gps" | "tap" | "unverified" | null
+  let expectedSource = null; // set by whichever button opens the picker
+  const pendingNativeCaptures = [];
+  // Registered before any map init so a fast native bridge can never miss us;
+  // the real handler below drains this queue once setPin exists.
+  window.__bcNativeCapture = (...args) => pendingNativeCaptures.push(args);
+
+  /* ------------------------------------------------------------ map */
+  const map = L.map("pickMap", { scrollWheelZoom: false }).setView([13.13, 77.6], 12);
   L.tileLayer(
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
     {
@@ -15,133 +35,306 @@
     }
   ).addTo(map);
 
-  const latInput = $("#lat");
-  const lonInput = $("#lon");
-  const mapCoords = $("#mapCoords");
-  let marker = null;
-
-  function setPin(lat, lon, label) {
-    latInput.value = lat.toFixed(6);
-    lonInput.value = lon.toFixed(6);
-    if (marker) {
-      marker.setLatLng([lat, lon]);
-    } else {
-      marker = L.marker([lat, lon], { draggable: true }).addTo(map);
+  function setPin(lat, lng, fromGps) {
+    hasPin = true;
+    pinEpoch += 1;
+    pinSource = fromGps ? "gps" : "tap";
+    latEl.value = lat;
+    lonEl.value = lng;
+    const ll = [lat, lng];
+    if (marker) marker.setLatLng(ll);
+    else {
+      marker = L.marker(ll, { draggable: true }).addTo(map);
       marker.on("dragend", () => {
-        const ll = marker.getLatLng();
-        setPin(ll.lat, ll.lng, "Dragged pin");
+        const p = marker.getLatLng();
+        pinSource = "tap";
+        latEl.value = p.lat;
+        lonEl.value = p.lng;
+        mapCoords.textContent = `Pinned at ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
       });
     }
-    mapCoords.textContent = `${label} · ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-    $("#locTitle").textContent = "Pin set";
-    $("#locDetail").textContent = "Wrong spot? Tap the map again or drag the pin.";
+    map.setView(ll, Math.max(map.getZoom(), 15));
+    mapCoords.textContent = `Pinned at ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    if (fromGps) {
+      locStatus.className = "loc-status is-ok";
+      locTitle.textContent = "Location captured";
+      locDetail.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)} — tap the map to adjust`;
+    } else {
+      locStatus.className = "loc-status is-ok";
+      locTitle.textContent = "Pin dropped on the map";
+      locDetail.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)} — drag the pin to fine-tune`;
+    }
   }
 
-  map.on("click", (e) => setPin(e.latlng.lat, e.latlng.lng, "Tapped map"));
+  map.on("click", (e) => setPin(e.latlng.lat, e.latlng.lng, false));
 
-  $("#locateBtn").addEventListener("click", () => {
-    if (!window.isSecureContext) {
-      toast("GPS needs HTTPS — open this site over https:// or tap the map instead.", "err");
+  /* Android app bridge: the built-in geotagged camera reports the capture
+     coordinates here right after handing the stamped photo to the file input. */
+  function nativeCapture(lat, lon, iso, acc) {
+    lat = Number(lat);
+    lon = Number(lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    setPin(lat, lon, true);
+    pinSource = "camera";
+    const accTxt = acc > 0 ? ` (±${Math.round(acc)} m)` : "";
+    locTitle.textContent = "Location from camera";
+    locDetail.textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}${accTxt} — stamped on the photo`;
+    const capAt = $("#capturedAt"), capSrc = $("#captureSource");
+    if (capAt) capAt.value = typeof iso === "string" ? iso : "";
+    if (capSrc) capSrc.value = "camera";
+    toast("Photo location captured by the in-app camera.");
+  }
+  window.__bcNativeCapture = nativeCapture;
+  pendingNativeCaptures.splice(0).forEach((args) => nativeCapture(...args));
+
+  function gpsError(err) {
+    locStatus.className = "loc-status is-err";
+    locTitle.textContent = "Couldn't get GPS location";
+    locDetail.textContent =
+      err && err.code === 1
+        ? "Location permission denied — tap the map to drop a pin instead."
+        : "GPS unavailable — tap the map to drop a pin instead.";
+  }
+
+  // Geolocation only works on secure origins (HTTPS or localhost). Over plain
+  // HTTP every geolocation call fails, so be honest up front instead of
+  // firing a request that can only error.
+  const canGeo = window.isSecureContext && !!navigator.geolocation;
+
+  function locate(automatic) {
+    if (!canGeo) {
+      gpsError(null);
       return;
     }
-    if (!navigator.geolocation) {
-      toast("Geolocation is not supported by this browser.", "err");
-      return;
-    }
-    $("#locTitle").textContent = "Locating you…";
+    // An automatic page-load fix must never overwrite the camera-stamped pin;
+    // only an explicit "Locate" tap may replace it.
+    if (automatic && pinSource === "camera") return;
+    locStatus.className = "loc-status";
+    locTitle.textContent = "Detecting your location…";
+    locDetail.textContent = "This can take a few seconds with GPS.";
+    const epoch = pinEpoch;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const lat = pos.coords.latitude;
-        const lon = pos.coords.longitude;
-        setPin(lat, lon, `GPS ±${Math.round(pos.coords.accuracy)} m`);
-        map.flyTo([lat, lon], 16, { duration: 0.6 });
+        // A late automatic fix must not stomp a pin the user placed meanwhile.
+        if (automatic && pinEpoch !== epoch) return;
+        setPin(pos.coords.latitude, pos.coords.longitude, true);
       },
-      () => {
-        $("#locTitle").textContent = "Couldn't get your location";
-        $("#locDetail").textContent = "Check browser permissions — or just tap the map.";
-        toast("Couldn't get your location — tap the map to drop a pin instead.", "err");
-      },
-      { enableHighAccuracy: true, timeout: 12000 }
+      gpsError,
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
     );
-  });
-
-  /* ---------------------------------------------------------- photo */
-  const fileInput = $("#fileInput");
-  const dzEmpty = $("#dzEmpty");
-  const dzPreview = $("#dzPreview");
-  const previewImg = $("#previewImg");
-  const fileMeta = $("#fileMeta");
-  let objectUrl = null;
-
-  function clearPhoto() {
-    fileInput.value = "";
-    if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
-    previewImg.removeAttribute("src");
-    dzPreview.hidden = true;
-    dzEmpty.hidden = false;
   }
-
-  function showFile() {
-    const file = fileInput.files[0];
-    if (!file) return;
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    objectUrl = URL.createObjectURL(file);
-    previewImg.src = objectUrl;
-    fileMeta.textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
-    dzEmpty.hidden = true;
-    dzPreview.hidden = false;
+  const locateBtn = $("#locateBtn");
+  if (canGeo) {
+    locate(true);
+  } else {
+    locateBtn.hidden = true;
+    locTitle.textContent = "Pin the bin on the map";
+    locDetail.textContent = "Tap the map to drop a pin — GPS needs HTTPS.";
   }
+  locateBtn.addEventListener("click", () => locate(false));
 
-  $("#cameraBtn").addEventListener("click", () => {
+  /* ----------------------------------------------------------- photo */
+  const cameraBtn = $("#cameraBtn"), galleryBtn = $("#galleryBtn");
+
+  cameraBtn.addEventListener("click", () => {
     fileInput.setAttribute("capture", "environment");
+    expectedSource = "camera";
     fileInput.click();
   });
-  $("#galleryBtn").addEventListener("click", () => {
+  galleryBtn.addEventListener("click", () => {
     fileInput.removeAttribute("capture");
+    expectedSource = "gallery";
     fileInput.click();
   });
   $("#dropzone").addEventListener("click", (e) => {
-    if (e.target.closest("button")) return;
-    fileInput.removeAttribute("capture");
+    // Ignore synthetic clicks (fileInput.click() from the buttons bubbles up
+    // here — stripping capture= here would cancel the camera before it opens).
+    if (!e.isTrusted || e.target.closest("button")) return;
+    if (dzEmpty.hidden) return; // preview visible — don't reopen picker
+    fileInput.removeAttribute("capture"); // plain dropzone opens the gallery
+    expectedSource = "gallery";
     fileInput.click();
   });
   $("#dropzone").addEventListener("keydown", (e) => {
-    if (e.target !== e.currentTarget) return; // let the photo buttons handle their own keys
+    if (e.target !== e.currentTarget) return; // photo buttons handle their own keys
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       fileInput.removeAttribute("capture");
+      expectedSource = "gallery";
       fileInput.click();
     }
   });
-  fileInput.addEventListener("change", showFile);
-  $("#removeFileBtn").addEventListener("click", clearPhoto);
 
-  /* ------------------------------------------------------ validation */
-  $("#description").addEventListener("input", (e) => {
-    $("#descCount").textContent = e.target.value.length;
+  function humanSize(b) {
+    return b >= 1024 * 1024 ? (b / (1024 * 1024)).toFixed(1) + " MB" : Math.round(b / 1024) + " KB";
+  }
+
+  async function compress(file) {
+    // Goal: keep uploads small on mobile data without visible quality loss.
+    try {
+      const bmp = await createImageBitmap(file);
+      const max = 1600;
+      const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+      if (scale === 1 && file.size < 900 * 1024) return file;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.85));
+      return blob || file;
+    } catch (_) {
+      return file;
+    }
+  }
+
+  async function acceptFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast("Please choose an image file.", "err");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast("Photo is larger than 10 MB — please pick a smaller one.", "err");
+      return;
+    }
+    const original = file.size;
+    const out = await compress(file);
+    selectedFile = out instanceof File ? out : new File([out], "photo.jpg", { type: "image/jpeg" });
+    const url = URL.createObjectURL(selectedFile);
+    previewImg.src = url;
+    dzEmpty.hidden = true;
+    dzPreview.hidden = false;
+    fileMeta.textContent =
+      selectedFile.size < original
+        ? `${humanSize(original)} → ${humanSize(selectedFile.size)} (optimised)`
+        : humanSize(selectedFile.size);
+
+    const capAt = $("#capturedAt"), capSrc = $("#captureSource");
+    // Anything that didn't come through the camera button (drag-and-drop, the
+    // plain dropzone) is treated as a gallery pick, so a previous photo's
+    // stamped provenance never sticks to a new file.
+    if (expectedSource !== "camera") {
+      if (capSrc) capSrc.value = "gallery";
+      if (capAt) capAt.value = "";
+      if (pinSource === "camera") {
+        pinSource = "unverified";
+        locTitle.textContent = "Photo changed — re-check the pin";
+        locDetail.textContent = "The stamped location belonged to the previous photo.";
+      }
+    } else {
+      if (capSrc) capSrc.value = "camera";
+    }
+    expectedSource = null;
+  }
+
+  fileInput.addEventListener("change", () => acceptFile(fileInput.files[0]));
+
+  const dz = $("#dropzone");
+  ["dragover", "dragenter"].forEach((ev) =>
+    dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("is-drag"); })
+  );
+  ["dragleave", "drop"].forEach((ev) =>
+    dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("is-drag"); })
+  );
+  dz.addEventListener("drop", (e) => acceptFile(e.dataTransfer.files[0]));
+
+  $("#removeFileBtn").addEventListener("click", () => {
+    selectedFile = null;
+    fileInput.value = "";
+    dzPreview.hidden = true;
+    dzEmpty.hidden = false;
+    const capAt = $("#capturedAt"), capSrc = $("#captureSource");
+    if (capAt) capAt.value = "";
+    if (capSrc) capSrc.value = "";
+    if (pinSource === "camera" || pinSource === "unverified") {
+      // The pin belonged to the removed photo — clear it so stale coordinates
+      // can't ride along with the next file.
+      if (marker) { marker.remove(); marker = null; }
+      hasPin = false;
+      pinSource = null;
+      latEl.value = "";
+      lonEl.value = "";
+      mapCoords.textContent = "No pin yet — use GPS or tap the map.";
+      locStatus.className = "loc-status";
+      locTitle.textContent = "Pin the bin on the map";
+      locDetail.textContent = canGeo
+        ? "Use Locate or tap the map to set the spot."
+        : "Tap the map to drop a pin — GPS needs HTTPS.";
+    }
   });
 
-  const submitBtn = $("#submitBtn");
-  const submitHtml = submitBtn.innerHTML;
+  /* ------------------------------------------------------ char counter */
+  const desc = $("#description"), descCount = $("#descCount");
+  const syncCount = () => { descCount.textContent = String(desc.value.length); };
+  desc.addEventListener("input", syncCount);
+  syncCount();
 
+  /* ---------------------------------------------------------- submit */
   form.addEventListener("submit", (e) => {
-    if (!latInput.value || !lonInput.value) {
-      e.preventDefault();
-      toast("Drop a pin on the map first — the location is required.", "err");
+    e.preventDefault();
+    if (!selectedFile) { toast("Add a photo of the bin first.", "err"); return; }
+    if (!hasPin || !latEl.value || !lonEl.value) {
+      toast("Set the location — allow GPS or tap the map.", "err");
       return;
     }
-    if (!fileInput.files.length) {
-      e.preventDefault();
-      toast("Please attach a photo of the bin.", "err");
-      return;
-    }
+    const fd = new FormData();
+    fd.append("title", $("#title").value.trim());
+    fd.append("description", desc.value.trim());
+    fd.append("latitude", latEl.value);
+    fd.append("longitude", lonEl.value);
+    fd.append("csrf", csrf);
+    fd.append("image", selectedFile, selectedFile.name || "photo.jpg");
+    // Provenance from the Android app's geotagged camera (hidden inputs).
+    const capAt = $("#capturedAt"), capSrc = $("#captureSource");
+    if (capAt && capAt.value) fd.append("captured_at", capAt.value);
+    if (capSrc && capSrc.value) fd.append("capture_source", capSrc.value);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/report");
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("X-CSRF-Token", csrf);
+    xhr.upload.onprogress = (ev) => {
+      if (!ev.lengthComputable) return;
+      progress.hidden = false;
+      progressBar.style.width = Math.round((ev.loaded / ev.total) * 100) + "%";
+    };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (_) { /* ignore */ }
+      submitBtn.disabled = false;
+      submitBtn.classList.remove("is-loading");
+      progress.hidden = true;
+      progressBar.style.width = "0";
+      if (xhr.status === 401) { location.href = "/login"; return; }
+      if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
+        $("#viewOnMapBtn").href = "/map?focus=" + data.id;
+        $(".report-layout").hidden = true;
+        successPanel.hidden = false;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        toast((data && data.error) || "Could not submit the report — please try again.", "err");
+      }
+    };
+    xhr.onerror = () => {
+      submitBtn.disabled = false;
+      progress.hidden = true;
+      toast("Network error — check your connection and try again.", "err");
+    };
     submitBtn.disabled = true;
-    submitBtn.textContent = "Sending…";
+    submitBtn.textContent = "Uploading…";
+    progress.hidden = false;
+    progressBar.style.width = "2%";
+    xhr.send(fd);
+    xhr.addEventListener("loadend", () => {
+      // textContent swallowed the icon — put the button back exactly as it was.
+      submitBtn.innerHTML = submitHtml;
+    });
   });
 
-  // Browsers restore pages from bfcache when the user hits Back — without this
-  // the button stays disabled and the form can't be sent a second time.
-  window.addEventListener("pageshow", () => {
+  // Browsers restore pages from bfcache when the user hits Back — make sure the
+  // button is never left disabled or label-less from a previous attempt.
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
     submitBtn.disabled = false;
     submitBtn.innerHTML = submitHtml;
   });

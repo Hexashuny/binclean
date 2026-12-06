@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Reports — BinClean{% endblock %}
 {% block content %}
-{% macro page_link(p) %}?q={{ filters.q|urlencode }}&amp;scope={{ filters.scope }}&amp;page={{ p }}{% endmacro %}
+{% macro page_link(p) %}?q={{ filters.q|urlencode }}&amp;status={{ filters.status }}&amp;scope={{ filters.scope }}&amp;page={{ p }}{% endmacro %}
 
 <div class="page-head">
   <div>
     <h1>Hi, {{ user.username }} <span class="wave" aria-hidden="true">👋</span></h1>
     <p class="muted">
-      {{ stats.total }} report{{ 's' if stats.total != 1 }} on the map — the latest is at the top.
+      {{ mine_open }} open report{{ 's' if mine_open != 1 }} of yours ·
+      {{ stats.open }} across the community · {{ stats.cleaned }} cleaned so far
     </p>
   </div>
   <div class="page-head-actions">
@@ -19,9 +20,13 @@
 <form class="filterbar" method="get" action="/home" role="search">
   <div class="filter-search">
     <svg class="icon"><use href="#i-search"/></svg>
-    <input class="input" type="search" name="q" value="{{ filters.q }}"
-           placeholder="Search title or description…" aria-label="Search reports">
+    <input class="input" type="search" name="q" value="{{ filters.q }}" placeholder="Search title, description or pincode…" aria-label="Search reports">
   </div>
+  <select class="select" name="status" aria-label="Status filter" data-autosubmit>
+    <option value="all" {% if filters.status == 'all' %}selected{% endif %}>All statuses</option>
+    <option value="reported" {% if filters.status == 'reported' %}selected{% endif %}>Open</option>
+    <option value="cleaned" {% if filters.status == 'cleaned' %}selected{% endif %}>Cleaned</option>
+  </select>
   <select class="select" name="scope" aria-label="Scope filter" data-autosubmit>
     <option value="all" {% if filters.scope == 'all' %}selected{% endif %}>Everyone's reports</option>
     <option value="mine" {% if filters.scope == 'mine' %}selected{% endif %}>Only mine</option>
@@ -45,7 +50,9 @@
       {% else %}
       <div class="media-empty"><svg class="icon"><use href="#i-image"/></svg> No photo</div>
       {% endif %}
-      <span class="status-pill is-open"><span class="pulse-dot"></span> Open</span>
+      <span class="status-pill {{ 'is-cleaned' if r.status == 'cleaned' else 'is-open' }}">
+        {% if r.status == 'cleaned' %}<svg class="icon"><use href="#i-check"/></svg> Cleaned{% else %}<span class="pulse-dot"></span> Open{% endif %}
+      </span>
     </div>
     <div class="report-body">
       <div class="report-top">
@@ -54,18 +61,41 @@
       </div>
       <p class="report-desc">{{ r.description }}</p>
       <div class="report-meta">
-        <span><svg class="icon"><use href="#i-pin"/></svg> {{ '%.5f'|format(r.latitude) }}, {{ '%.5f'|format(r.longitude) }}</span>
-        <span><svg class="icon"><use href="#i-user"/></svg> {{ r.username }}</span>
+        <span><svg class="icon"><use href="#i-pin"/></svg> {{ r.pincode or '—' }}</span>
+        <span><svg class="icon"><use href="#i-user"/></svg> {{ r.reporter_name }}</span>
         <a href="https://www.google.com/maps?q={{ r.latitude }},{{ r.longitude }}" target="_blank" rel="noopener">
           Open map <svg class="icon"><use href="#i-external"/></svg>
         </a>
       </div>
 
-      {% if r.user_id == user.id %}
+      {% if r.status == 'cleaned' and r.cleaned_image %}
+      <div class="cleanup-proof">
+        <div class="proof-head">
+          <span><svg class="icon"><use href="#i-check"/></svg> Cleaned{% if r.cleaned_by %} by {{ r.cleaned_by }}{% endif %}</span>
+          <span class="muted">{{ r.cleaned_at|timeago }}</span>
+        </div>
+        {% if r.image %}
+        <div class="ba" data-ba>
+          <img class="ba-after" src="/uploads/{{ r.cleaned_image|thumb }}" alt="After cleanup" loading="lazy">
+          <div class="ba-clip"><img src="/uploads/{{ r.image|thumb }}" alt="Before cleanup" loading="lazy"></div>
+          <input class="ba-range" type="range" min="0" max="100" value="52" aria-label="Before and after comparison">
+          <span class="ba-label ba-label-before">Before</span>
+          <span class="ba-label ba-label-after">After</span>
+        </div>
+        {% else %}
+        <div class="ba ba-single"><img src="/uploads/{{ r.cleaned_image|thumb }}" alt="After cleanup" loading="lazy"></div>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% if user.is_admin or r.user_id == user.id %}
       <div class="report-actions">
         <form method="post" action="/reports/{{ r.id }}/delete"
               data-confirm="Delete this report? This cannot be undone.">
           <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="back" value="home">
+          <input type="hidden" name="next"
+                 value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
           <button class="btn btn-sm btn-danger-ghost" type="submit">
             <svg class="icon"><use href="#i-trash"/></svg> Delete
           </button>
@@ -90,7 +120,7 @@
   <span class="empty-icon"><svg class="icon"><use href="#i-bin"/></svg></span>
   <h2>No reports here… yet</h2>
   <p class="muted">
-    {% if filters.q or filters.scope != 'all' %}
+    {% if filters.q or filters.status != 'all' or filters.scope != 'all' %}
       Nothing matches these filters. <a href="/home">Clear filters</a>
     {% else %}
       The neighbourhood is clean. Spotted an overflowing bin? Be the first to report it.

@@ -1,4 +1,4 @@
-/* Live map — report pins, geolocation, auto refresh. */
+/* Live map — clustered reports, filters, geolocation, auto refresh. */
 (() => {
   "use strict";
   const { $, toast, api, relTime } = window.BC;
@@ -14,17 +14,23 @@
     }
   ).addTo(map);
 
-  const layer = L.layerGroup().addTo(map);
-  const markers = new Map(); // report id -> marker, for ?focus=<id>
+  const cluster = L.markerClusterGroup
+    ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 54 })
+    : L.layerGroup();
+  map.addLayer(cluster);
+
+  let filter = "all";
   let reports = [];
   let meMarker = null;
 
-  const pinIcon = L.divIcon({
-    className: "",
-    html: '<span class="pin-dot pin-open"></span>',
-    iconSize: [16, 16],
-    iconAnchor: [8, 8],
-  });
+  function pinIcon(status) {
+    return L.divIcon({
+      className: "",
+      html: `<span class="pin-dot ${status === "cleaned" ? "pin-clean" : "pin-open"}"></span>`,
+      iconSize: [16, 16],
+      iconAnchor: [8, 8],
+    });
+  }
 
   function popupFor(r) {
     const el = document.createElement("div");
@@ -37,22 +43,17 @@
       el.appendChild(img);
     }
     const pill = document.createElement("span");
-    pill.className = "status-pill is-open";
-    pill.textContent = "Open";
+    pill.className = "status-pill " + (r.status === "cleaned" ? "is-cleaned" : "is-open");
+    pill.textContent = r.status === "cleaned" ? "Cleaned" : "Open";
     el.appendChild(pill);
 
     const title = document.createElement("strong");
     title.textContent = r.title;
     el.appendChild(title);
 
-    const desc = document.createElement("p");
-    desc.className = "popup-desc";
-    desc.textContent = r.description;
-    el.appendChild(desc);
-
     const meta = document.createElement("div");
     meta.className = "popup-meta";
-    meta.textContent = `${r.username} · ${relTime(r.created_at)}`;
+    meta.textContent = `${r.pincode || "—"} · ${r.reporter_name || r.username} · ${relTime(r.created_at)}`;
     el.appendChild(meta);
 
     const actions = document.createElement("div");
@@ -71,46 +72,35 @@
     return el;
   }
 
-  function stampStatus() {
+  function render() {
+    cluster.clearLayers();
+    let open = 0;
+    for (const r of reports) {
+      if (r.status === "reported") open += 1;
+      if (filter !== "all" && r.status !== filter) continue;
+      const m = L.marker([parseFloat(r.latitude), parseFloat(r.longitude)], {
+        icon: pinIcon(r.status),
+      });
+      m.bindPopup(popupFor(r));
+      m.__report = r;
+      cluster.addLayer(m);
+    }
+    const shown = filter === "all" ? reports.length : reports.filter((r) => r.status === filter).length;
+    $("#mapCount").textContent = `${shown} report${shown === 1 ? "" : "s"} · ${open} open`;
     $("#mapStatus").textContent =
       "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
-  function render() {
-    layer.clearLayers();
-    markers.clear();
-    for (const r of reports) {
-      const m = L.marker([parseFloat(r.latitude), parseFloat(r.longitude)], { icon: pinIcon });
-      m.bindPopup(popupFor(r));
-      layer.addLayer(m);
-      markers.set(String(r.id), m);
-    }
-    $("#mapCount").textContent = `${reports.length} report${reports.length === 1 ? "" : "s"}`;
-    stampStatus();
-  }
-
   let fitted = false;
   function fitAll() {
-    if (fitted || !reports.length) return;
+    if (fitted) return;
+    if (new URLSearchParams(location.search).get("focus")) { fitted = true; return; }
+    if (!reports.length) return;
     fitted = true;
     map.fitBounds(
       reports.map((r) => [parseFloat(r.latitude), parseFloat(r.longitude)]),
       { padding: [60, 60], maxZoom: 14 }
     );
-  }
-
-  // Coming from a detail page's "Show on map": zoom to that report and open it.
-  let focused = false;
-  function focusFromUrl() {
-    if (focused) return;
-    const id = new URLSearchParams(location.search).get("focus");
-    if (!id) { focused = true; return; }
-    const r = reports.find((x) => String(x.id) === id);
-    if (!r) return;
-    focused = true;
-    map.setView([parseFloat(r.latitude), parseFloat(r.longitude)], 16);
-    const m = markers.get(id);
-    if (m) setTimeout(() => m.openPopup(), 350);
   }
 
   // Only redraw when the server says something changed (count + latest id).
@@ -119,9 +109,10 @@
   async function load() {
     try {
       const data = await api("/api/reports");
-      const sig = `${data.count}:${data.latest}`;
+      const sig = `${data.count}:${data.latest}:${data.cleaned}`;
       if (sig === lastSig) {
-        stampStatus();
+        $("#mapStatus").textContent =
+          "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         return;
       }
       lastSig = sig;
@@ -133,6 +124,39 @@
       $("#mapStatus").textContent = "⚠ " + err.message;
     }
   }
+
+  let focused = false;
+  function focusFromUrl() {
+    if (focused) return;
+    const id = new URLSearchParams(location.search).get("focus");
+    if (!id) { focused = true; return; }
+    const r = reports.find((x) => String(x.id) === id);
+    if (!r) return;
+    let target = null;
+    cluster.eachLayer((m) => {
+      if (m.__report && String(m.__report.id) === id) target = m;
+    });
+    if (!target) return;
+    focused = true;
+    map.setView([parseFloat(r.latitude), parseFloat(r.longitude)], 16);
+    const open = () => target.openPopup();
+    setTimeout(() => {
+      if (cluster.zoomToShowLayer) cluster.zoomToShowLayer(target, open);
+      else open();
+    }, 350);
+  }
+
+  /* ------------------------------------------------------- controls */
+  document.querySelectorAll("[data-filter]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      filter = chip.dataset.filter;
+      document.querySelectorAll("[data-filter]").forEach((c) => {
+        c.classList.toggle("is-active", c === chip);
+        c.setAttribute("aria-pressed", c === chip ? "true" : "false");
+      });
+      render();
+    });
+  });
 
   $("#refreshBtn").addEventListener("click", () => load());
 
@@ -155,8 +179,9 @@
     );
   });
 
-  // Skip auto-refresh while a popup is open — re-rendering would yank it shut.
-  const busy = () => !!document.querySelector(".leaflet-popup");
+  // Skip auto-refresh while a popup (or tooltip) is open — re-rendering would
+  // yank it shut mid-read.
+  const busy = () => !!document.querySelector(".leaflet-popup, .leaflet-tooltip");
   load();
   setInterval(() => { if (!document.hidden && !busy()) load(); }, 15000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy()) load(); });
