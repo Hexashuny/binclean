@@ -23,3 +23,12 @@ venv/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.apk
+*.aab
