@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block title %}Admin dashboard — BinClean{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block content %}
+{% macro page_link(p) %}?q={{ filters.q|urlencode }}&amp;status={{ filters.status }}&amp;page={{ p }}{% endmacro %}
+
+<div class="page-head">
+  <div>
+    <h1>Admin dashboard</h1>
+    <p class="muted">{{ stats.open }} open · {{ stats.cleaned }} cleaned · {{ stats.total }} total reports</p>
+  </div>
+  <div class="page-head-actions">
+    <a class="btn btn-ghost" href="/dashboard/export.csv"><svg class="icon"><use href="#i-upload"/></svg> Export CSV</a>
+    <a class="btn btn-ghost" href="/map"><svg class="icon"><use href="#i-map"/></svg> Live map</a>
+    <a class="btn btn-primary" href="/report"><svg class="icon"><use href="#i-plus"/></svg> New report</a>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <span class="kpi-label">Awaiting cleanup</span>
+    <strong class="kpi-value is-open">{{ stats.open }}</strong>
+    <span class="kpi-sub">needs a crew visit</span>
+  </div>
+  <div class="kpi">
+    <span class="kpi-label">Cleaned</span>
+    <strong class="kpi-value is-clean">{{ stats.cleaned }}</strong>
+    <span class="kpi-sub">with photo proof</span>
+  </div>
+  <div class="kpi">
+    <span class="kpi-label">Total reports</span>
+    <strong class="kpi-value">{{ stats.total }}</strong>
+    <span class="kpi-sub">all time</span>
+  </div>
+  <div class="kpi">
+    <span class="kpi-label">Avg. cleanup time</span>
+    <strong class="kpi-value">{% if stats.avg_hours %}{{ '%.1f'|format(stats.avg_hours) }}h{% else %}—{% endif %}</strong>
+    <span class="kpi-sub">report → cleaned</span>
+  </div>
+</div>
+
+<section class="card card-pad route-panel" id="routePlanner">
+  <div class="route-head">
+    <div>
+      <h2><svg class="icon"><use href="#i-route"/></svg> Route planner</h2>
+      <p class="muted">Set the start point, tick open reports, and generate the shortest collection run.</p>
+    </div>
+    <div class="route-actions">
+      <button class="btn btn-ghost btn-sm" id="selectAllBtn" type="button">Select all open</button>
+      <button class="btn btn-ghost btn-sm" id="clearSelBtn" type="button">Clear</button>
+      <button class="btn btn-primary" id="planBtn" type="button" disabled>
+        <svg class="icon"><use href="#i-route"/></svg> <span id="planBtnText">Generate route</span>
+      </button>
+    </div>
+  </div>
+  <div class="route-layout">
+    <div id="routeMap" class="route-map" aria-label="Route planning map"></div>
+    <div class="route-side">
+      <div class="route-start">
+        <span class="label">Start point</span>
+        <p class="muted" id="startText">Tap the map to set where the truck starts — or use your location.</p>
+        <button class="btn btn-ghost btn-sm" id="useMyLocBtn" type="button">
+          <svg class="icon"><use href="#i-crosshair"/></svg> Use my location
+        </button>
+      </div>
+      <div class="route-stops" id="routeStopList">
+        <p class="muted route-empty">Loading open reports…</p>
+      </div>
+      <div class="route-summary" id="routeSummary" hidden>
+        <div class="summary-grid">
+          <div><strong id="sumStops">0</strong><span>stops</span></div>
+          <div><strong id="sumKm">0</strong><span>km</span></div>
+          <div><strong id="sumMin">0</strong><span>min est.</span></div>
+        </div>
+        <a class="btn btn-primary btn-block" id="gmapsLink" href="#" target="_blank" rel="noopener" hidden>
+          Open in Google Maps <svg class="icon"><use href="#i-external"/></svg>
+        </a>
+        <button class="btn btn-ghost btn-block" id="printBtn" type="button">
+          <svg class="icon"><use href="#i-route"/></svg> Print stop sheet
+        </button>
+        <p class="hint">Straight-line estimate — Google Maps gives the real driving route (first 10 stops).</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<form class="filterbar" method="get" action="/dashboard" role="search">
+  <div class="filter-search">
+    <svg class="icon"><use href="#i-search"/></svg>
+    <input class="input" type="search" name="q" value="{{ filters.q }}"
+           placeholder="Search title, description or pincode…" aria-label="Search reports">
+  </div>
+  <select class="select" name="status" aria-label="Status filter" data-autosubmit>
+    <option value="all" {% if filters.status == 'all' %}selected{% endif %}>All statuses</option>
+    <option value="reported" {% if filters.status == 'reported' %}selected{% endif %}>Open</option>
+    <option value="cleaned" {% if filters.status == 'cleaned' %}selected{% endif %}>Cleaned</option>
+  </select>
+  <button class="btn btn-ghost" type="submit"><svg class="icon"><use href="#i-search"/></svg> Search</button>
+</form>
+
+<div class="result-line">
+  <span class="muted">{{ total }} report{{ 's' if total != 1 }}{% if filters.q %} for “{{ filters.q }}”{% endif %}</span>
+</div>
+
+<div class="card table-card">
+  {% if rows %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Report</th>
+          <th>Where</th>
+          <th>Reporter</th>
+          <th>Created</th>
+          <th>Status</th>
+          <th class="th-actions">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>
+            <div class="cell-report">
+              {% if r.image %}
+              <button class="thumb" type="button" data-lightbox="/uploads/{{ r.image }}" data-lightbox-alt="{{ r.title }}"
+                      aria-label="View photo for {{ r.title }}">
+                <img src="/uploads/{{ r.image|thumb('s') }}" alt="" loading="lazy">
+              </button>
+              {% else %}
+              <span class="thumb thumb-empty"><svg class="icon"><use href="#i-image"/></svg></span>
+              {% endif %}
+              <div class="cell-report-text">
+                <strong><a href="/reports/{{ r.id }}">{{ r.title }}</a></strong>
+                <span class="muted">#{{ r.id }} · {{ r.description|truncate(64) }}</span>
+              </div>
+            </div>
+          </td>
+          <td>
+            <span>{{ r.pincode or '—' }}</span>
+            <a class="muted coords-link" target="_blank" rel="noopener"
+               href="https://www.google.com/maps?q={{ r.latitude }},{{ r.longitude }}">
+              {{ '%.5f'|format(r.latitude) }}, {{ '%.5f'|format(r.longitude) }}
+            </a>
+          </td>
+          <td>{{ r.reporter_name }}</td>
+          <td class="nowrap" data-ts="{{ r.created_at }}">{{ r.created_at|timeago }}</td>
+          <td>
+            <span class="status-pill {{ 'is-cleaned' if r.status == 'cleaned' else 'is-open' }}">
+              {% if r.status == 'cleaned' %}<svg class="icon"><use href="#i-check"/></svg> Cleaned{% else %}<span class="pulse-dot"></span> Open{% endif %}
+            </span>
+          </td>
+          <td>
+            <div class="row-actions">
+              {% if r.status == 'reported' %}
+              <button class="btn btn-sm btn-success" type="button"
+                      data-clean-open data-id="{{ r.id }}" data-title="{{ r.title }}"
+                      {% if r.image %}data-img="/uploads/{{ r.image|thumb }}"{% endif %}>
+                <svg class="icon"><use href="#i-check"/></svg> Clean
+              </button>
+              {% else %}
+                {% if r.cleaned_image %}
+                <button class="btn btn-sm btn-ghost" type="button"
+                        data-lightbox="/uploads/{{ r.cleaned_image }}" data-lightbox-alt="After photo — {{ r.title }}">
+                  <svg class="icon"><use href="#i-image"/></svg> Proof
+                </button>
+                {% endif %}
+                <form method="post" action="/admin/reports/{{ r.id }}/reopen"
+                      data-confirm="Reopen report #{{ r.id }}? It will move back to the open queue.">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="next"
+                         value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+                  <button class="btn btn-sm btn-ghost" type="submit">Reopen</button>
+                </form>
+              {% endif %}
+              <form method="post" action="/reports/{{ r.id }}/delete"
+                    data-confirm="Permanently delete report #{{ r.id }}? This cannot be undone.">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="back" value="dashboard">
+                <input type="hidden" name="next"
+                       value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+                <button class="btn btn-sm btn-danger-ghost" type="submit" aria-label="Delete report #{{ r.id }}">
+                  <svg class="icon"><use href="#i-trash"/></svg>
+                </button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if pages > 1 %}
+  <nav class="pager" aria-label="Pagination">
+    {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="{{ page_link(page - 1) }}">← Newer</a>{% endif %}
+    <span class="muted">Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a class="btn btn-ghost btn-sm" href="{{ page_link(page + 1) }}">Older →</a>{% endif %}
+  </nav>
+  {% endif %}
+
+  {% else %}
+  <div class="empty">
+    <span class="empty-icon"><svg class="icon"><use href="#i-bin"/></svg></span>
+    <h2>No reports match</h2>
+    <p class="muted">Try clearing the filters — or enjoy the quiet while it lasts.</p>
+    <a class="btn btn-ghost" href="/dashboard">Clear filters</a>
+  </div>
+  {% endif %}
+</div>
+
+<section class="print-sheet" id="printSheet" aria-hidden="true">
+  <h1>BinClean — collection run</h1>
+  <p id="printMeta"></p>
+  <ol id="printStops"></ol>
+</section>
+
+<dialog class="modal" id="cleanDialog" aria-labelledby="cleanTitle">
+  <form class="modal-card" method="post" id="cleanForm" action="#" enctype="multipart/form-data">
+    <div class="modal-head">
+      <h2 id="cleanTitle">Mark cleaned</h2>
+      <button class="iconbtn" type="button" data-close-dialog aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <p class="muted" id="cleanFor">Report</p>
+    <img class="clean-before" id="cleanBefore" alt="Before photo" hidden>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="next"
+           value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+    <label class="field">
+      <span class="label">After photo (proof)</span>
+      <input class="input" type="file" name="cleaned_image" accept="image/*" capture="environment" required>
+      <span class="hint">Required — snap the bin after cleaning.</span>
+    </label>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" type="button" data-close-dialog>Cancel</button>
+      <button class="btn btn-success" type="submit"><svg class="icon"><use href="#i-check"/></svg> Mark cleaned</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/leaflet/leaflet.js" defer></script>
+<script src="/static/js/dashboard.js?v={{ asset_v }}" defer></script>
+{% endblock %}
