@@ -25,15 +25,22 @@
   window.__bcNativeCapture = (...args) => pendingNativeCaptures.push(args);
 
   /* ------------------------------------------------------------ map */
-  const map = L.map("pickMap", { scrollWheelZoom: false }).setView([13.13, 77.6], 12);
-  L.tileLayer(
-    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-    {
-      maxZoom: 19,
-      attribution:
-        'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    }
-  ).addTo(map);
+  const map = L.map("pickMap", { scrollWheelZoom: false, maxZoom: 19 }).setView([13.13, 77.6], 12);
+  // Esri's street tiles only go to z17 in many areas — z18+ would be a
+  // "Map data not available" placeholder — so close-in zooms (where the exact
+  // bin matters) switch the same layer to satellite imagery, which has real
+  // tiles all the way down.
+  const streetUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+  const imageryUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  const tiles = L.tileLayer(streetUrl, {
+    maxZoom: 19,
+    attribution:
+      'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &middot; Imagery &copy; Esri, Maxar, Earthstar Geographics, GIS User Community',
+  });
+  tiles.getTileUrl = (c) =>
+    (c.z >= 18 ? imageryUrl : streetUrl)
+      .replace("{z}", c.z).replace("{y}", c.y).replace("{x}", c.x);
+  tiles.addTo(map);
 
   function setPin(lat, lng, fromGps) {
     hasPin = true;

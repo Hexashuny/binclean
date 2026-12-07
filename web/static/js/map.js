@@ -4,15 +4,22 @@
   const { $, toast, api, relTime } = window.BC;
   if (!$("#map")) return;
 
-  const map = L.map("map", { zoomControl: true }).setView([12.9716, 77.5946], 12);
-  L.tileLayer(
-    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-    {
-      maxZoom: 19,
-      attribution:
-        'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    }
-  ).addTo(map);
+  const map = L.map("map", { zoomControl: true, maxZoom: 19 }).setView([12.9716, 77.5946], 12);
+  // Esri's street tiles only go to z17 in many areas — z18+ would be a
+  // "Map data not available" placeholder — so close-in zooms (where the exact
+  // bin matters) switch the same layer to satellite imagery, which has real
+  // tiles all the way down.
+  const streetUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+  const imageryUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  const tiles = L.tileLayer(streetUrl, {
+    maxZoom: 19,
+    attribution:
+      'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &middot; Imagery &copy; Esri, Maxar, Earthstar Geographics, GIS User Community',
+  });
+  tiles.getTileUrl = (c) =>
+    (c.z >= 18 ? imageryUrl : streetUrl)
+      .replace("{z}", c.z).replace("{y}", c.y).replace("{x}", c.x);
+  tiles.addTo(map);
 
   const cluster = L.markerClusterGroup
     ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 54 })
